@@ -58,7 +58,15 @@ bool ResolveLocalPeer(std::string_view online_id, u32* out_addr, u16* out_port) 
     httplib::Client cli(CoopServerUrl());
     cli.set_connection_timeout(3);
     cli.set_read_timeout(3);
-    const auto res = cli.Get(("/dccoop/p2p/" + std::string(online_id)).c_str());
+    const std::string path = "/dccoop/p2p/" + std::string(online_id);
+    const char* relay = std::getenv("BB_COOP_RELAY");
+    const int attempts = relay && *relay == '1' ? 3 : 1;
+    auto res = cli.Get(path);
+    // A public lobby can signal a peer before its UDP registration reaches the relay.
+    for (int i = 1; i < attempts && (!res || res->status != 200); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        res = cli.Get(path);
+    }
     if (!res || res->status != 200) {
         LOG_WARNING(NpHandler, "P2P peer '{}' not registered on the co-op server", online_id);
         return false;

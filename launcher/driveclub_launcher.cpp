@@ -403,7 +403,7 @@ int fgen_saved = 0;   // "Frame generation" choice, from launcher.ini
 constexpr int kSavedFrameGeneration[]{0, 1, 2, 3, 4, 6, 7};
 int mirror_saved = 0;  // "Mirror and reflection updates" choice, from launcher.ini
 int aniso_saved = 0;   // "Anisotropic filtering" choice, from launcher.ini
-std::wstring g_name = L"Player";  // in-game player name, from "name=" in launcher.ini
+std::wstring g_name;  // Loaded from launcher.ini, or generated on first use.
 int g_vrsize = -1;  // "Headset picture": the eye-shaped sizes, apart from the widescreen ones
 constexpr int kVrSizeAuto = 1;  // its Auto: the game draws what the headset's runtime needs (BB_VR_AUTO_SIZE)
 bool g_vr_auto = false;         // Auto chosen (vr_auto= in launcher.ini: it has no patch of its own)
@@ -1487,8 +1487,10 @@ void BuildModel() {
                      L"Race with friends.\n"
                      L"\x2022 Off: the game runs as always.\n"
                      L"\x2022 Host: a private server starts on this PC. Give your friends your IP address on the LAN or VPN (Tailscale, Hamachi, Radmin).\n"
-                     L"\x2022 Join: you connect to a friend who hosts; you are asked for their IP address.",
-                     {L"Off", L"Host a session", L"Join a session"}, {"@online", "@online", "@online"}, 0);
+                     L"\x2022 Join: you connect to a friend who hosts; you are asked for their IP address.\n"
+                     L"\x2022 Public server: connect to the community server. Choose a unique player name.",
+                     {L"Off", L"Host a session", L"Join a session", L"Public server"},
+                     {"@online", "@online", "@online", "@online"}, 0);
   g_online_ip_row = [&] {
     auto addresses = LocalAddresses();
     if (addresses.empty()) addresses.push_back(L"(no network found)");
@@ -2112,7 +2114,7 @@ void BuildModel() {
                      L"Touches up the picture after upscaling. Needs a GeForce RTX card and NVIDIA's own nvngx_dlssnr.dll in the runtime folder: this release does not include it."});
   g_cards.push_back({L"PLAYER", {pname, g_lang}, 0, kTabGameplay});
   g_cards.push_back({L"ONLINE", {g_online_row, g_online_ip_row, g_online_host_row}, 0, kTabGameplay,
-                     L"Private multiplayer with friends. Everyone needs the same version of the game."});
+                     L"Host a private session, join a friend or use the experimental public server."});
   g_cards.push_back({L"CONTENT", {unlock, unlock_all}, 0, kTabGameplay});
   g_cards.push_back({L"SAVES", {g_profile_row, g_save_backup_row, g_save_restore_row}, 0, kTabGameplay});
   g_cards.push_back({L"STARTUP AND OVERLAYS", {showfps, showpedals, overlays, autoplay, updatecheck, g_skip_intro_row, g_telemetry, g_triggers, g_no_vibration, g_no_mouse, g_no_hotkeys}, 0, kTabGameplay});
@@ -2367,8 +2369,14 @@ void LoadSettings() {
     }
   }
   ShowBenchChoices();
+  if (g_name.empty()) {
+    GUID id{};
+    if (FAILED(CoCreateGuid(&id))) id.Data1 = GetTickCount() ^ GetCurrentProcessId();
+    wchar_t name[16];
+    swprintf_s(name, 16, L"Player%08lX", id.Data1);
+    g_name = name;
+  }
   for (auto& c : g_c) if (c.patches[0] == "@name") c.items[0] = g_name;
-  if (g_online_row >= 0 && online_saved >= 0 && online_saved < 3) g_c[g_online_row].sel = online_saved;
   if (g_profile_row >= 0 && profile_saved >= 0 && profile_saved < 4) g_c[g_profile_row].sel = profile_saved;
   if (g_skip_intro_row >= 0) g_c[g_skip_intro_row].sel = skip_intro_saved ? 1 : 0;
   if (g_telemetry >= 0) g_c[g_telemetry].sel = telemetry_saved == 1 ? 1 : 0;
@@ -2528,6 +2536,7 @@ void LoadSettings() {
     }
   }
   // After the loop above, which resets every row that has no patch of its own.
+  if (g_online_row >= 0) g_c[g_online_row].sel = online_saved >= 0 && online_saved < 4 ? online_saved : 0;
   if (g_skip_intro_row >= 0) g_c[g_skip_intro_row].sel = skip_intro_saved ? 1 : 0;
   if (g_telemetry >= 0) g_c[g_telemetry].sel = telemetry_saved == 1 ? 1 : 0;
   if (g_triggers >= 0) g_c[g_triggers].sel = triggers_saved == 1 ? 1 : 0;
@@ -3802,7 +3811,14 @@ std::wstring PrepareOnline(const std::wstring& user) {
   const std::wstring mods = g_home + L"\\mods";
   const int mode = g_online_row >= 0 ? g_c[g_online_row].sel : 0;
   for (const wchar_t* v : {L"BB_ONLINE", L"BB_NP_LOCAL", L"BB_COOP_SERVER", L"BB_COOP_RELAY"}) SetEnvironmentVariableW(v, nullptr);
-  for (const auto& line : ReadLines(written)) DeleteFileW(Widen(line).c_str());
+  // A copied player profile may still list files in the previous installation.
+  for (const auto& line : ReadLines(written)) {
+    const auto path = Widen(line);
+    if (path == user + L"\\host_overrides.json") DeleteFileW(path.c_str());
+    for (int i = 0; i <= 6; ++i) {
+      if (path == mods + L"\\override-" + std::to_wstring(i) + L".tss") DeleteFileW(path.c_str());
+    }
+  }
   DeleteFileW(written.c_str());
   if (mode == 0) return L"";
 
