@@ -203,11 +203,13 @@ int g_vr_edge = 0;          // "Edge margin" (vr_edge= in launcher.ini): 0 off, 
 int g_vr_exposure = 2;      // "Exposure in VR" (vr_exposure= in launcher.ini): -1, -0.5, 0, +0.5, +1 EV (BB_VR_EXPOSURE_BIAS)
 int g_vr_smooth = 1;        // "Head smoothing in VR" (vr_smooth=): 0 off, 1 light, 2 strong (BB_VR_SMOOTHING)
 int g_vr_smooth_row = -1;
+int g_vr_recentre = 1;      // "Recentre on getting into the car" (vr_recentre=): 0 off, 1 first race, 2 every race (BB_VR_AUTO_RECENTRE)
+int g_vr_recentre_row = -1;
 int g_vr_ffr_row = -1, g_vr_edge_row = -1, g_vr_stereo_row = -1, g_vr_exposure_row = -1;
+int g_vr_ffr_extra = 0;     // "Foveated reflections and occlusion" (vr_ffr_extra=): 0 off, 1 on (BB_VR_FFR_EXTRA)
+int g_vr_ffr_extra_row = -1;
 bool g_two_thread = true;       // "Two-thread rendering" (draw_threads= in launcher.ini; off by default on AMD)
 bool g_check_updates = true;  // "Check for new versions" (check_updates= in launcher.ini)
-// A VR build: the official releases have no VR, so it neither offers them nor shows the switch.
-constexpr bool kOfficialUpdates = false;
 std::atomic<bool> g_update_ready{false};  // a newer release was found (g_update)
 Updater::Release g_update;
 RectF g_update_btn;  // the Update button, left of Reset to defaults (drawn while g_update_ready)
@@ -398,6 +400,7 @@ int hdr_saved = -1, hdr_paper_saved = -1, hdr_peak_saved = -1;
 void NameNativeUpscale();
 int aa_saved = 0;     // "Anti-aliasing" choice, from launcher.ini
 int fgen_saved = 0;   // "Frame generation" choice, from launcher.ini
+constexpr int kSavedFrameGeneration[]{0, 1, 2, 3, 4, 6, 7};
 int mirror_saved = 0;  // "Mirror and reflection updates" choice, from launcher.ini
 int aniso_saved = 0;   // "Anisotropic filtering" choice, from launcher.ini
 std::wstring g_name = L"Player";  // in-game player name, from "name=" in launcher.ini
@@ -409,12 +412,18 @@ int g_vr_scale_row = -1;        // "Headset picture scale" with Auto: percent pe
 int g_vr_scale = 100;           // launcher.ini vr_scale=
 int g_vr_glow_row = -1;         // "Glow in VR": percent of the game's glow (BB_VR_GLOW)
 int g_vr_glow = 100;            // launcher.ini vr_glow=
+int g_vr_meter_row = -1;        // "Exposure follows the road (VR)": percent (BB_VR_METER)
+int g_vr_meter = 100;           // launcher.ini vr_meter=
+int g_vr_expsmooth = 0;         // "Smooth exposure changes (VR)" (vr_exposure_smooth=): 0 the game's speed, 1 ours (BB_VR_EXPOSURE_SMOOTH)
+int g_vr_expsmooth_row = -1;
 int g_texture_repetition = -1;
 std::wstring g_online_host;       // address of the host to join, from "online_host=" in launcher.ini
 std::wstring UiInstalledVersion();  // version.txt next to the launcher (launcher_wpf_bridge.inc)
 std::wstring PlayTimeText();  // data\user\playtime.txt as "12 h 30 min"
 std::wstring g_playtime_text;  // "12 h 30 min", shown in the header
 int g_skip_intro_row = -1;  // the "Skip the intro video" toggle
+int g_no_vibration = -1, g_no_mouse = -1, g_no_hotkeys = -1;  // launcher.ini no_vibration= no_mouse= no_hotkeys=
+bool no_vibration_saved = false, no_mouse_saved = false, no_hotkeys_saved = false;
 int g_telemetry = -1, g_triggers = -1, telemetry_saved = 0, triggers_saved = 0;  // telemetry out and adaptive triggers; launcher.ini telemetry= triggers=
 bool skip_intro_saved = false;  // "skip_intro=" in launcher.ini
 int g_online_row = -1, g_online_host_row = -1, g_online_ip_row = -1;  // "Online play" (Off, Host, Join, Public) and "Host address" rows
@@ -426,12 +435,15 @@ int g_neural = -1, neural_saved = 0;  // "Neural rendering" toggle (BB_NEURAL), 
 int g_fsrver = -1, fsrver_saved = 0;  // "FSR version" row (BB_UPSCALER fsr3 / fsr4); launcher.ini fsrver=
 int g_fgpace = -1, fgpace_saved = 0;  // "Frame generation pacing" row (BB_FG_PACING=gpu); launcher.ini fgpace=
 int g_reflex = -1, reflex_saved = 0;  // "NVIDIA Reflex" row (BB_REFLEX); launcher.ini reflex=
+int g_raindrop_res = -1, raindrop_res_saved = 1;                // "Droplet resolution" (BB_RAINDROP_RES: 1 / 2); launcher.ini raindrop_res=
+int g_raindrop_normal_fmt = -1, raindrop_normal_fmt_saved = 0;  // "Droplet normal precision" (BB_RAINDROP_HQ_FMT: 0 / 1 / 2); launcher.ini raindrop_normal_fmt=
+int g_sample_locations = -1, sample_locations_saved = 1;        // "Exact 2x2 rain sampling" (BB_SAMPLE_LOCATIONS: 0 / 1); launcher.ini sample_locations=
 int g_inres = -1, g_wide = -1, g_aspect = -1, g_outres = -1, g_preset = -1, g_mirror = -1, g_aniso = -1, g_fps = -1, g_fgen = -1, g_aa = -1, g_up = -1, g_lang = -1;
 
 // Graphics detail rows (graphics.cpp): the control of each, and its choice from launcher.ini (-1 = not saved yet).
 enum GfxRow { kGfxCar, kGfxOpp, kGfxScenery, kGfxSsr, kGfxShadows, kGfxParticles, kGfxDynres, kGfxBlur, kGfxDust,
-              kGfxHaze, kGfxFxaa, kGfxRows };
-int g_gfx[kGfxRows] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+              kGfxHaze, kGfxFxaa, kGfxSsrOn, kGfxSsao, kGfxRows };
+int g_gfx[kGfxRows] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
 int g_motion_blur = -1;
 int g_prompts = -1, g_xbox_buttons = -1, g_ps_buttons = -1;
 int prompts_saved = 0, xbox_buttons_saved = 0, ps_buttons_saved = 0;
@@ -453,10 +465,10 @@ const wchar_t* MotionBlurReference() {
 HWND g_motion_blur_tooltip = nullptr;
 
 int g_blur_patch = -1;  // the "Disable motion blur and depth of field" patch row
-int gfx_saved[kGfxRows] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+int gfx_saved[kGfxRows] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
 const char* const kGfxKey[kGfxRows] = {"gfx_car=", "gfx_opponents=", "gfx_scenery=", "gfx_reflections=", "gfx_shadows=",
                                        "gfx_particles=", "gfx_dynres=", "gfx_motion_blur=", "gfx_lens_dust=",
-                                       "gfx_heat_haze=", "gfx_fxaa="};
+                                       "gfx_heat_haze=", "gfx_fxaa=", "gfx_ssr=", "gfx_ssao="};
 int unlocked_saved = 0;  // "Unlocked" frame rate choice, from launcher.ini: 1 VRR, 2 no V-Sync  // indices of the render resolution and widescreen choices
 
 // ------------------------------------------------------------------------------------------
@@ -579,8 +591,10 @@ std::vector<std::wstring> g_bench_ran_lines;  // every setting the game reported
 // overrides (BB_FPS_LIMIT=40, ...). Only these are left alone; the launcher's own values are replaced each time.
 std::vector<std::wstring> g_user_env;
 void SnapshotUserEnv() {
-  for (const wchar_t* name : {L"BB_FPS_LIMIT", L"BB_PRESENT_MODE", L"BB_LANGUAGE", L"BB_AA_SCALE", L"BB_AA", L"BB_FRAME_GEN", L"BB_FRAME_GEN_MULTIPLIER", L"BB_FRAME_GEN_AUTO",
-                             L"BB_TEXTURE_REPETITION", L"BB_GEARBOX", L"BB_BRAKE_ASSIST", L"BB_HARDCORE", L"BB_WHEEL_ASSIST", L"BB_VR_STEREO"}) {
+  for (const wchar_t* name : {L"BB_FPS_LIMIT", L"BB_PRESENT_MODE", L"BB_LANGUAGE", L"BB_AA_SCALE", L"BB_AA", L"BB_FRAME_GEN", L"BB_FRAME_GEN_MULTIPLIER", L"BB_FRAME_GEN_AUTO", L"BB_MFG_UNLOCKER",
+                             L"BB_TEXTURE_REPETITION", L"BB_GEARBOX", L"BB_BRAKE_ASSIST", L"BB_HARDCORE", L"BB_WHEEL_ASSIST",
+                             L"BB_RAINDROP_RES", L"BB_RAINDROP_HQ_FMT", L"BB_SAMPLE_LOCATIONS", L"BB_VR_STEREO"}) {
+
     if (GetEnvironmentVariableW(name, nullptr, 0) != 0) g_user_env.push_back(name);
   }
 }
@@ -692,11 +706,15 @@ bool RowHidden(const Ctl& c) {
   if (g_vr_exposure_row >= 0 && &c == &g_c[g_vr_exposure_row]) return !VrChosen();
   if (g_vr_glow_row >= 0 && &c == &g_c[g_vr_glow_row])
     return !VrChosen();
+  if (g_vr_meter_row >= 0 && &c == &g_c[g_vr_meter_row]) return !VrChosen();
+  if (g_vr_expsmooth_row >= 0 && &c == &g_c[g_vr_expsmooth_row]) return !VrChosen();
   if (g_vrsize >= 0 && &c == &g_c[g_vrsize]) return true; // always Auto (see LoadSettings)
   if (g_vr_scale_row >= 0 && &c == &g_c[g_vr_scale_row]) return !VrChosen();
   if (g_vr_smooth_row >= 0 && &c == &g_c[g_vr_smooth_row]) return !VrChosen();
+  if (g_vr_recentre_row >= 0 && &c == &g_c[g_vr_recentre_row]) return !VrChosen();
   if ((g_vr_ffr_row >= 0 && &c == &g_c[g_vr_ffr_row]) || (g_vr_edge_row >= 0 && &c == &g_c[g_vr_edge_row]))
     return !VrChosen();
+  if (g_vr_ffr_extra_row >= 0 && &c == &g_c[g_vr_ffr_extra_row]) return !VrChosen();
   if (g_fps >= 0 && &c == &g_c[g_fps] && VrChosen()) return true;
   if (g_fps_cap >= 0 && &c == &g_c[g_fps_cap] && VrChosen()) return true;
   if (VrHidesRow(c)) return true;
@@ -1522,21 +1540,28 @@ void BuildModel() {
                 L"\x2022 Off: only what the game asks for.\n"
                 L"Tip: it costs very little on any graphics card.",
                 {L"Automatic", L"Off", L"2x", L"4x", L"8x", L"16x"}, {"@aniso", "", "", "", "", ""}, 0);
-  g_fgen = seg(L"Frame generation (experimental)",
-               L"Adds a generated frame between each two real ones, so motion looks 2 to 4 times as smooth.\n"
+  g_fgen = picker_choices(L"Frame generation (experimental)",
+               L"Generates intermediate frames during races.\n"
                L"\x2022 FSR 3.1 (2x): any graphics card.\n"
-               L"\x2022 DLSS (2x): GeForce RTX 40 series or newer. DLSS (3x) and (4x): RTX 50 series.\n"
-               L"\x2022 DLSS (Auto): picks the multiplier that keeps the display's refresh rate.\n"
+               L"\x2022 DLSS (2x) requires a GeForce RTX 40 series or newer.\n"
+               L"\x2022 DLSS (3x) and (4x): GeForce RTX 50 series.\n"
+               L"\x2022 DLSS MFG (Unlocker) 3x and 4x are for RTX 40 and older cards, and appear when MFGUnlocker.dll is in the runtime folder.\n"
+               L"\x2022 The runtime can fall back to FSR 3.1 if DLSS Frame Generation is unavailable.\n"
                L"Note: it adds a little delay and can smear fast motion.\n"
                L"Tip: best when the game already runs at 45 FPS or more; use the Unlocked frame rate with it.",
-               {L"Off", L"FSR 3.1 (2x)", L"DLSS (2x)", L"DLSS (3x)", L"DLSS (4x)", L"DLSS (Auto)"}, {"@fgen", "", "", "", "", ""}, 0);
+               {L"Off", L"FSR 3.1 (2x)", L"DLSS (2x)", L"DLSS (3x)", L"DLSS (4x)"}, {"@fgen", "", "", "", ""}, 0);
+  if (Exists(g_runtime + L"\\MFGUnlocker.dll")) {
+    auto& generation = g_c[g_fgen];
+    generation.items.insert(generation.items.end(), {L"DLSS MFG Unlocker (3x)", L"DLSS MFG Unlocker (4x)"});
+    generation.patches.resize(generation.items.size());
+  }
   g_reflex = seg(L"NVIDIA Reflex",
                  L"Cuts the delay between your input and the picture on GeForce graphics cards (the driver paces the game so it does not queue frames ahead). Worth turning on with frame generation, which adds a frame of delay by itself. On: lower delay. Boost: the lowest, with the graphics card kept at full clocks (uses more power). It does nothing on other graphics cards.",
                  {L"Off", L"On", L"Boost"}, {"@reflex", "", ""}, 0);
   g_fgpace = seg(L"Frame generation pacing",
                  L"How the generated frames are spaced in time. Standard spaces them from when the game's frame reaches the presenter. GPU timing (experimental) spaces them from when the graphics card finished the frame, which can feel smoother when the frame rate varies. Press Ctrl+F8 in the game to switch between them and compare.",
                  {L"Standard", L"GPU timing (experimental)"}, {"@fgpace", ""}, 0);
-  g_fgen = g_fgpace = -1;  // frame generation is not offered in this release: the rows are made, but not shown
+  g_fgpace = -1;  // Use the standard frame generation pacer.
   g_neural = toggle(L"Neural rendering (experimental)",
                     L"NVIDIA's neural rendering model touches up the picture after upscaling (style, tone and detail). Only for GeForce RTX cards, and it needs NVIDIA's own nvngx_dlssnr.dll in the game's runtime folder, which is not included and which you must be licensed to use. This row appears only when that file is there. It costs frame rate.",
                     "@neural", false);
@@ -1649,10 +1674,29 @@ void BuildModel() {
     g_vr_glow_row = int(g_c.size());
     g_c.push_back(std::move(c));
   }
+  {
+    Ctl c{L"Exposure follows the road (VR)",
+          L"The game sets its exposure by everything in the picture. In the headset that is mostly the dark cabin "
+          L"(the roof, the pillars, your legs), so it brightens the outside until the road, the walls and the cars "
+          L"wash out white.\n"
+          L"\x2022 100%: the exposure is measured on the middle of the view, the part a 16:9 screen shows, as on "
+          L"a monitor or the PS4.\n"
+          L"\x2022 Lower: part way back to the game's own; 0%: the game's own (the washed-out look).\n"
+          L"No cost in FPS.",
+          Kind::Slider, {}, {"@vrmeter"}, 100, 100};
+    c.min = 0;
+    c.max = 100;
+    g_vr_meter_row = int(g_c.size());
+    g_c.push_back(std::move(c));
+  }
+  g_vr_expsmooth_row = seg(L"Smooth exposure changes (VR)",
+                           L"How fast the exposure follows the game.\n"
+                           L"\x2022 Off: at the game's own speed, as on a monitor; a tunnel takes its brightness at once.\n"
+                           L"\x2022 On: our older smoothing: it brightens slowly and holds while you look down at the "
+                           L"dash or up at the roof.",
+                           {L"Off", L"On"}, {"@vrexpsmooth", ""}, 0);
   g_vr_exposure_row = seg(L"Exposure in VR",
                           L"How bright the game's auto-exposure makes the picture in the headset.\n"
-                          L"\x2022 In VR it adapts over about a second and holds while you look down at the dash "
-                          L"or up at the sky, so they do not flash the picture.\n"
                           L"\x2022 Lower if the sky and the road are too bright, higher if it is too dark.\n"
                           L"In game: [ and ] change it by a quarter stop.",
                           {L"-1 EV", L"-0.5", L"0", L"+0.5", L"+1 EV"}, {"@vrexposure", "", "", "", ""}, 2);
@@ -1662,6 +1706,15 @@ void BuildModel() {
                         L"\x2022 Light: still heads stay steady, moving ones follow at once.\n"
                         L"\x2022 Strong: the steadiest, but leaning and moving the head lag a little behind.",
                         {L"Off", L"Light", L"Strong"}, {"@vrsmooth", "", ""}, 1);
+  g_vr_recentre_row = seg(L"Recentre on getting into the car",
+                          L"Where your head is and the direction you face become the seat when you get into the car. "
+                          L"The recentre key (0, or keypad 5) does it any time.\n"
+                          L"\x2022 Off: only by the key.\n"
+                          L"\x2022 First race: once after the game starts (the headset may have been on the desk), then "
+                          L"only by the key. Later races and restarts keep your centre, and the wheel stays lined up.\n"
+                          L"\x2022 Every race: at each race start, restart and car (as in vr10); your head should face "
+                          L"straight ahead then.",
+                          {L"Off", L"First race", L"Every race"}, {"@vrrecentre", "", ""}, 1);
   g_vr_ffr_row = seg(L"Foveated rendering",
                      L"The edges of each eye, which the lenses blur anyway, are drawn with less detail.\n"
                      L"\x2022 Light: only the far edges and corners.\n"
@@ -1669,6 +1722,12 @@ void BuildModel() {
                      L"\x2022 Strong: a smaller sharp middle, the most FPS.\n"
                      L"Note: it helps when the graphics card is the limit (a few FPS); the edges of the scene only.",
                      {L"Off", L"Light", L"Medium", L"Strong"}, {"@vrffr", "", "", ""}, 0);
+  g_vr_ffr_extra_row = seg(L"Foveated reflections and occlusion",
+                           L"With foveated rendering on, the reflections and the ambient occlusion are drawn with less detail "
+                           L"at the edges of each eye too.\n"
+                           L"\x2022 A few more FPS when the graphics card is the limit.\n"
+                           L"Note: it does nothing while Foveated rendering is Off.",
+                           {L"Off", L"On"}, {"@vrffrx", ""}, 0);
   g_vr_edge_row = seg(L"Edge margin (frame generation)",
                       L"Black edges when you turn your head come from generated frames: an older picture turned to "
                       L"your new head position has nothing at the side you turn to.\n"
@@ -1758,6 +1817,14 @@ void BuildModel() {
   g_triggers = toggle(L"DualSense and Xbox impulse triggers",
                       L"On a PlayStation 5 controller (DualSense) connected with the USB cable: the controller's haptic actuators play the engine, road and kerbs, tyre scrub, gear changes and the rev limiter, and the triggers push back on gear changes and vibrate when a wheel locks or spins. On an Xbox One or Series controller: impulse triggers vibrate on wheel slip, ABS lockup, and gear shifts. Off by default.",
                       "@triggers", false);
+  g_no_vibration = toggle(L"Turn off controller vibration",
+                          L"Keeps the controller still whatever the game's own vibration setting says, which is not always remembered between starts.",
+                          "@novibration", false);
+  g_no_mouse = toggle(L"Turn off mouse steering",
+                      L"Stops the mouse acting as a stick and leaves the pointer free.", "@nomouse", false);
+  g_no_hotkeys = toggle(L"Turn off in-game shortcut keys",
+                        L"Switches off the F keys of this port (pedal inputs, motion blur, performance counter and the rest), in case your own bindings use them.",
+                        "@nohotkeys", false);
   g_profile_row = seg(L"Save profile",
                       L"Four separate careers on one install, for different players. Picking another profile swaps your saves in when you press Play or Save. "
                       L"The saves of the others are kept.",
@@ -1789,6 +1856,16 @@ void BuildModel() {
                           L"Uses photo mode's finer reflections on the road and the cars in races.\n"
                           L"\x2022 The difference is hard to see.",
                           "@gfx", false);
+  g_gfx[kGfxSsrOn] = toggle(L"Screen-space reflections",
+                            L"The reflections of the scene on wet roads, puddles and car bodies.\n"
+                            L"\x2022 Off: a few FPS more (about 1.2 ms a frame at headset sizes).\n"
+                            L"Note: in the rain the wet road loses its reflections.",
+                            "@gfx", true);
+  g_gfx[kGfxSsao] = toggle(L"Ambient occlusion",
+                           L"Soft shading in corners and where objects meet the ground.\n"
+                           L"\x2022 Off: several FPS more (about 1.4 ms a frame at headset sizes).\n"
+                           L"Note: off, the shade where tree shadows overlap looks darker.",
+                           "@gfx", true);
   g_gfx[kGfxShadows] = seg(L"Shadow edges",
                            L"How smooth the edges of shadows are.\n"
                            L"\x2022 Game: 32 samples near the car, 8 for shadows further than 4 m.\n"
@@ -1818,6 +1895,21 @@ void BuildModel() {
                            L"\x2022 Off is a little sharper.\n"
                            L"\x2022 Photo mode turns it off.",
                            "@gfx", true);
+  g_raindrop_res = seg(L"Droplet resolution",
+                       L"Resolution of the windscreen raindrop simulation and normal map.\n"
+                       L"\x2022 Game (2048): PS4's 2048x1024 droplet atlas.\n"
+                       L"\x2022 2x (4096): 4096x2048 atlas (4x texels) for sharper droplets and streaks.",
+                       {L"Game (2048)", L"2x (4096)"}, {"@raindrop_res", ""}, 1);
+  g_raindrop_normal_fmt = seg(L"Droplet normal precision",
+                              L"Bit depth of the windscreen droplet normal map.\n"
+                              L"\x2022 Game (5-6-5): PS4's 16-bit R5G6B5 format.\n"
+                              L"\x2022 High (8-bit): R8G8B8A8 for smoother refraction gradients.\n"
+                              L"\x2022 Ultra (16-bit): R16G16B16A16 for maximum refraction precision.",
+                              {L"Game (5-6-5)", L"High (8-bit)", L"Ultra (16-bit)"}, {"@raindrop_normal_fmt", "", ""}, 0);
+  g_sample_locations = toggle(L"Exact 2x2 rain sampling",
+                              L"Uses Vulkan programmable sample locations so the 4x MSAA windscreen rain pass matches PS4's exact 2x2 subpixel grid.\n"
+                              L"\x2022 Fixes jagged 2x2 block aliasing on windshield droplets.",
+                              "@sample_locations", true);
   auto picker = [](const wchar_t* label, const wchar_t* hint, const char* tag) {
     Ctl c{label, hint, Kind::Picker, {L""}, {tag}, 0, 0};
     g_c.push_back(std::move(c));
@@ -2003,18 +2095,19 @@ void BuildModel() {
   g_cards.push_back({L"HDR", {g_hdr, g_hdr_paper, g_hdr_peak}, 0, kTabGraphics});
   g_cards.push_back({L"PICTURE", {g_picture[0], g_picture[1], g_picture[2]}, 0, kTabGraphics,
                      L"For SDR. With HDR on, use HDR brightness.\nIn game: Page Up / Page Down change the brightness; F4 picks contrast or gamma."});
-  g_cards.push_back({L"VR HEADSET (EXPERIMENTAL)", {vr, vr_stereo, g_vrsize, g_vr_scale_row, g_vr_smooth_row}, 0, kTabVr,
+  g_cards.push_back({L"VR HEADSET (EXPERIMENTAL)", {vr, vr_stereo, g_vrsize, g_vr_scale_row, g_vr_smooth_row, g_vr_recentre_row}, 0, kTabVr,
                      L"Setup and the headset apps: VR README.md next to the game."});
-  g_cards.push_back({L"VR PICTURE AND FRAME RATE", {g_vr_aa_row, g_vr_up_row, g_vr_glow_row, g_vr_exposure_row, g_vr_ffr_row, g_vr_edge_row}, 0, kTabVr,
+  g_cards.push_back({L"VR PICTURE AND FRAME RATE", {g_vr_aa_row, g_vr_up_row, g_vr_glow_row, g_vr_meter_row, g_vr_expsmooth_row, g_vr_exposure_row, g_vr_ffr_row, g_vr_ffr_extra_row, g_vr_edge_row}, 0, kTabVr,
                      L"FXAA and the other camera effects are on the Detail tab; DLSS's sharpness on the Display tab."});
   g_cards.push_back({L"VR KEYS IN GAME", {}, 0, kTabVr,
                      L"0 recentres the view. 2 / 1 seat up / down, 5 / 6 left / right, 4 / 3 forward / back (Ctrl: "
                      L"bigger steps; the keypad works too). [ / ] the picture darker / brighter. F12 the FPS on the "
                      L"monitor."});
   g_cards.push_back({L"SCENE DETAIL", {g_gfx[kGfxCar], g_gfx[kGfxOpp], g_gfx[kGfxScenery],
-                                      g_gfx[kGfxShadows], g_gfx[kGfxParticles], g_texture_repetition}, 0, kTabDetail});
-  g_cards.push_back({L"REFLECTIONS", {g_gfx[kGfxSsr], g_mirror}, 0, kTabDetail});
+                                      g_gfx[kGfxShadows], g_gfx[kGfxSsao], g_gfx[kGfxParticles], g_texture_repetition}, 0, kTabDetail});
+  g_cards.push_back({L"REFLECTIONS", {g_gfx[kGfxSsrOn], g_gfx[kGfxSsr], g_mirror}, 0, kTabDetail});
   g_cards.push_back({L"CAMERA EFFECTS", {g_gfx[kGfxBlur], g_motion_blur, g_gfx[kGfxDust], g_gfx[kGfxHaze], g_gfx[kGfxFxaa]}, 0, kTabDetail});
+  g_cards.push_back({L"WINDSCREEN RAIN", {g_raindrop_res, g_raindrop_normal_fmt, g_sample_locations}, 0, kTabDetail});
   g_cards.push_back({L"NEURAL RENDERING", {g_neural, g_nr_sub[0], g_nr_sub[1], g_nr_sub[2], g_nr_sub[3], g_nr_sub[4]}, 0, kTabDetail,
                      L"Touches up the picture after upscaling. Needs a GeForce RTX card and NVIDIA's own nvngx_dlssnr.dll in the runtime folder: this release does not include it."});
   g_cards.push_back({L"PLAYER", {pname, g_lang}, 0, kTabGameplay});
@@ -2022,7 +2115,7 @@ void BuildModel() {
                      L"Private multiplayer with friends. Everyone needs the same version of the game."});
   g_cards.push_back({L"CONTENT", {unlock, unlock_all}, 0, kTabGameplay});
   g_cards.push_back({L"SAVES", {g_profile_row, g_save_backup_row, g_save_restore_row}, 0, kTabGameplay});
-  g_cards.push_back({L"STARTUP AND OVERLAYS", {showfps, showpedals, overlays, autoplay, updatecheck, g_skip_intro_row, g_telemetry, g_triggers}, 0, kTabGameplay});
+  g_cards.push_back({L"STARTUP AND OVERLAYS", {showfps, showpedals, overlays, autoplay, updatecheck, g_skip_intro_row, g_telemetry, g_triggers, g_no_vibration, g_no_mouse, g_no_hotkeys}, 0, kTabGameplay});
   g_cards.push_back({L"VIEW AND KEYS", {g_fov, lock_horizon, g_camera_shake}, 0, kTabDriving,
                      L"Keys while playing:\n"
                      L"F2   pedal inputs\n"
@@ -2140,12 +2233,19 @@ bool ReadOptimizationMask(uint64_t& mask) {
   if(!(in>>mask)) return false;
   in>>std::ws; return in.eof();
 }
+// A game folder written as .\game or ..\game in launcher.ini is meant from the launcher's folder; the game itself
+// runs from another one and could not find it.
+std::wstring FromLauncherFolder(const std::wstring& path) {
+  const std::filesystem::path p(path);
+  if (path.empty() || !p.is_relative()) return path;
+  return (std::filesystem::path(g_home) / p).lexically_normal().wstring();
+}
 void LoadSettings() {
   int texture_repetition_saved = -1;
   g_two_thread = !PrimaryGpuIsAmd();  // the saved choice (draw_threads=) replaces it below
   for (const auto& line : ReadLines(IniPath())) {
-    if (line.rfind("update=", 0) == 0) g_folder[0].path = Widen(line.substr(7));
-    if (line.rfind("base=", 0) == 0) g_folder[1].path = Widen(line.substr(5));
+    if (line.rfind("update=", 0) == 0) g_folder[0].path = FromLauncherFolder(Widen(line.substr(7)));
+    if (line.rfind("base=", 0) == 0) g_folder[1].path = FromLauncherFolder(Widen(line.substr(5)));
     if (line.rfind("fps=", 0) == 0) fps_counter = line.substr(4) == "1";
     if (line.rfind("texture_repetition=", 0) == 0) texture_repetition_saved = line.substr(19) == "0" ? 0 : 1;
     if (line.rfind("pedals=", 0) == 0) pedal_display = line.substr(7) == "1";
@@ -2199,11 +2299,15 @@ void LoadSettings() {
     if (line.rfind("vr_aa=", 0) == 0) g_vr_aa = (std::clamp)(atoi(line.substr(6).c_str()), 0, 3);
     if (line.rfind("vr_up=", 0) == 0) g_vr_up = (std::clamp)(atoi(line.substr(6).c_str()), 0, 4);
     if (line.rfind("vr_smooth=", 0) == 0) g_vr_smooth = (std::clamp)(atoi(line.substr(10).c_str()), 0, 2);
+    if (line.rfind("vr_recentre=", 0) == 0) g_vr_recentre = (std::clamp)(atoi(line.substr(12).c_str()), 0, 2);
     if (line.rfind("vr_ffr=", 0) == 0) g_vr_ffr = (std::clamp)(atoi(line.substr(7).c_str()), 0, 3);
     if (line.rfind("vr_edge=", 0) == 0) g_vr_edge = (std::clamp)(atoi(line.substr(8).c_str()), 0, 3);
+    if (line.rfind("vr_ffr_extra=", 0) == 0) g_vr_ffr_extra = atoi(line.substr(13).c_str()) != 0;
     if (line.rfind("vr_auto=", 0) == 0) g_vr_auto = line.substr(8) == "1", g_vr_auto_saved = true;
     if (line.rfind("vr_scale=", 0) == 0) g_vr_scale = (std::clamp)(atoi(line.substr(9).c_str()), 50, 200);
     if (line.rfind("vr_glow=", 0) == 0) g_vr_glow = (std::clamp)(atoi(line.substr(8).c_str()), 0, 100);
+    if (line.rfind("vr_meter=", 0) == 0) g_vr_meter = (std::clamp)(atoi(line.substr(9).c_str()), 0, 100);
+    if (line.rfind("vr_exposure_smooth=", 0) == 0) g_vr_expsmooth = atoi(line.substr(19).c_str()) != 0;
     if (line.rfind("vr_exposure=", 0) == 0) g_vr_exposure = (std::clamp)(atoi(line.substr(12).c_str()), 0, 4);
     if (line.rfind("draw_threads=", 0) == 0) g_two_thread = line.substr(13) == "1";
     if (line.rfind("hdr=", 0) == 0) hdr_saved = atoi(line.substr(4).c_str());
@@ -2222,9 +2326,15 @@ void LoadSettings() {
       if (line.rfind(kGfxKey[k], 0) == 0) gfx_saved[k] = atoi(line.substr(strlen(kGfxKey[k])).c_str());
     }
     if (line.rfind("motion_blur=", 0) == 0) motion_blur_saved = line.substr(12) == "fast" ? 1 : 0;
+    if (line.rfind("raindrop_res=", 0) == 0) raindrop_res_saved = atoi(line.substr(13).c_str());
+    if (line.rfind("raindrop_normal_fmt=", 0) == 0) raindrop_normal_fmt_saved = atoi(line.substr(20).c_str());
+    if (line.rfind("sample_locations=", 0) == 0) sample_locations_saved = atoi(line.substr(17).c_str());
     if (line.rfind("unlock_all=", 0) == 0) unlock_all_cars = line.substr(11) == "1";
     if (line.rfind("skip_intro=", 0) == 0) skip_intro_saved = line.substr(11) == "1";
     if (line.rfind("telemetry=", 0) == 0) telemetry_saved = atoi(line.substr(10).c_str());
+    if (line.rfind("no_vibration=", 0) == 0) no_vibration_saved = line.substr(13) == "1";
+    if (line.rfind("no_mouse=", 0) == 0) no_mouse_saved = line.substr(9) == "1";
+    if (line.rfind("no_hotkeys=", 0) == 0) no_hotkeys_saved = line.substr(11) == "1";
     if (line.rfind("triggers=", 0) == 0) triggers_saved = atoi(line.substr(9).c_str());
     if (line.rfind("profile=", 0) == 0) profile_saved = atoi(line.substr(8).c_str());
     if (line.rfind("dlc_unlock=", 0) == 0) unlock_dlc = line.substr(11) == "1";  // the "unlock=" of earlier versions is not read: off for everyone
@@ -2263,6 +2373,9 @@ void LoadSettings() {
   if (g_skip_intro_row >= 0) g_c[g_skip_intro_row].sel = skip_intro_saved ? 1 : 0;
   if (g_telemetry >= 0) g_c[g_telemetry].sel = telemetry_saved == 1 ? 1 : 0;
   if (g_triggers >= 0) g_c[g_triggers].sel = triggers_saved == 1 ? 1 : 0;
+  if (g_no_vibration >= 0) g_c[g_no_vibration].sel = no_vibration_saved;
+  if (g_no_mouse >= 0) g_c[g_no_mouse].sel = no_mouse_saved;
+  if (g_no_hotkeys >= 0) g_c[g_no_hotkeys].sel = no_hotkeys_saved;
   g_playtime_text = PlayTimeText();
   if (g_online_host_row >= 0) g_c[g_online_host_row].items[0] = g_online_host.empty() ? L"(not set)" : g_online_host;
   CheckFolders();
@@ -2273,6 +2386,14 @@ void LoadSettings() {
       // always Auto now (its row is hidden): Off only drew the flat 16:9 size for the headset to stretch, and the
       // fixed sizes of earlier versions ("VR eye ..." patches) are gone; Headset picture scale sizes it
       c.sel = kVrSizeAuto;
+      continue;
+    }
+    if (c.kind == Kind::Slider && c.patches[0] == "@vrmeter") {
+      c.sel = g_vr_meter;
+      continue;
+    }
+    if (c.kind == Kind::Segmented && c.patches[0] == "@vrexpsmooth") {
+      c.sel = g_vr_expsmooth;
       continue;
     }
     if (c.kind == Kind::Slider && c.patches[0] == "@vrglow") {
@@ -2315,12 +2436,20 @@ void LoadSettings() {
       c.sel = g_vr_smooth;
       continue;
     }
+    if (c.kind == Kind::Segmented && c.patches[0] == "@vrrecentre") {
+      c.sel = g_vr_recentre;
+      continue;
+    }
     if (c.kind == Kind::Segmented && c.patches[0] == "@vrffr") {
       c.sel = g_vr_ffr;
       continue;
     }
     if (c.kind == Kind::Segmented && c.patches[0] == "@vredge") {
       c.sel = g_vr_edge;
+      continue;
+    }
+    if (c.kind == Kind::Segmented && c.patches[0] == "@vrffrx") {
+      c.sel = g_vr_ffr_extra;
       continue;
     }
     if (c.kind == Kind::Segmented && c.patches[0] == "@vrexposure") {
@@ -2376,6 +2505,10 @@ void LoadSettings() {
     }
     if (c.kind == Kind::Toggle && c.patches[0] == "@telemetry") {
       c.sel = telemetry_saved == 1 ? 1 : 0;
+      continue;
+    }
+    if (c.kind == Kind::Toggle && (c.patches[0] == "@novibration" || c.patches[0] == "@nomouse" || c.patches[0] == "@nohotkeys")) {
+      c.sel = (c.patches[0] == "@novibration" ? no_vibration_saved : c.patches[0] == "@nomouse" ? no_mouse_saved : no_hotkeys_saved) ? 1 : 0;
       continue;
     }
     if (c.kind == Kind::Toggle && c.patches[0] == "@triggers") {
@@ -2441,6 +2574,15 @@ void LoadSettings() {
     for (int p : g_picture) if (p >= 0) g_c[p].loaded = g_c[p].sel;
   }
   if (g_aa >= 0 && aa_saved >= 1 && aa_saved <= 2) g_c[g_aa].sel = aa_saved;
+  if (g_fgen >= 0) {
+    auto& generation = g_c[g_fgen];
+    for (size_t choice = 0; choice < generation.items.size(); ++choice) {
+      if (kSavedFrameGeneration[choice] == fgen_saved) {
+        generation.sel = int(choice);
+        break;
+      }
+    }
+  }
   // VR's anti-aliasing: saved, or what the older rows chose (DLSS on the Display tab, SMAA, the game's TAA)
   if (g_vr_aa_row >= 0) {
     if (g_vr_aa < 0) {
@@ -2451,7 +2593,6 @@ void LoadSettings() {
     }
     g_c[g_vr_aa_row].sel = g_vr_aa;
   }
-  if (g_fgen >= 0 && fgen_saved >= 1 && fgen_saved <= 5) g_c[g_fgen].sel = fgen_saved;
   if (g_reflex >= 0 && reflex_saved >= 0 && reflex_saved <= 2) g_c[g_reflex].sel = reflex_saved;
   if (g_fgpace >= 0) g_c[g_fgpace].sel = fgpace_saved == 1 ? 1 : 0;
   if (g_fsrver >= 0 && fsrver_saved >= 0 && fsrver_saved <= 2) g_c[g_fsrver].sel = fsrver_saved;
@@ -2465,6 +2606,9 @@ void LoadSettings() {
     c.sel = gfx_saved[k] >= 0 && gfx_saved[k] < choices ? gfx_saved[k] : c.def;
   }
   if (g_motion_blur >= 0) g_c[g_motion_blur].sel = motion_blur_saved;
+  if (g_raindrop_res >= 0) g_c[g_raindrop_res].sel = (std::clamp)(raindrop_res_saved, 0, 1);
+  if (g_raindrop_normal_fmt >= 0) g_c[g_raindrop_normal_fmt].sel = (std::clamp)(raindrop_normal_fmt_saved, 0, 2);
+  if (g_sample_locations >= 0) g_c[g_sample_locations].sel = sample_locations_saved ? 1 : 0;
   if (g_prompts >= 0) g_c[g_prompts].sel = (std::clamp)(prompts_saved, 0, 2);
   if (g_xbox_buttons >= 0) g_c[g_xbox_buttons].sel = (std::clamp)(xbox_buttons_saved, 0, 1);
   if (g_ps_buttons >= 0) g_c[g_ps_buttons].sel = (std::clamp)(ps_buttons_saved, 0, 1);
@@ -2561,7 +2705,7 @@ void ApplyPreset(int preset) {
   if (g_aspect >= 0) g_c[g_aspect].sel = 0;
   if (g_mirror >= 0) g_c[g_mirror].sel = kPresetMirror[preset];
   if (preset == 5) {  // Ultra: every feature of the Graphics tab on, at its best. Neural rendering stays as it is: it needs NVIDIA's own file.
-    for (int k : {kGfxCar, kGfxOpp, kGfxSsr, kGfxParticles, kGfxBlur, kGfxDust, kGfxHaze, kGfxFxaa})
+    for (int k : {kGfxCar, kGfxOpp, kGfxSsr, kGfxParticles, kGfxBlur, kGfxDust, kGfxHaze, kGfxFxaa, kGfxSsrOn, kGfxSsao})
       if (g_gfx[k] >= 0) g_c[g_gfx[k]].sel = 1;
     for (int k : {kGfxScenery, kGfxShadows})
       if (g_gfx[k] >= 0) g_c[g_gfx[k]].sel = 2;  // Ultra
@@ -2627,10 +2771,14 @@ bool SaveSettings() {
       if (g_vr_up_row >= 0 && &c == &g_c[g_vr_up_row]) g_vr_up = c.sel;
       if (c.kind == Kind::Segmented && c.patches[0] == "@vrffr") g_vr_ffr = c.sel;
       if (c.kind == Kind::Segmented && c.patches[0] == "@vrsmooth") g_vr_smooth = c.sel;
+      if (c.kind == Kind::Segmented && c.patches[0] == "@vrrecentre") g_vr_recentre = c.sel;
       if (c.kind == Kind::Segmented && c.patches[0] == "@vredge") g_vr_edge = c.sel;
+      if (c.kind == Kind::Segmented && c.patches[0] == "@vrffrx") g_vr_ffr_extra = c.sel;
       if (g_vrsize >= 0 && &c == &g_c[g_vrsize]) g_vr_auto = c.sel == kVrSizeAuto;
       if (g_vr_scale_row >= 0 && &c == &g_c[g_vr_scale_row]) g_vr_scale = c.sel;
       if (g_vr_glow_row >= 0 && &c == &g_c[g_vr_glow_row]) g_vr_glow = c.sel;
+      if (g_vr_meter_row >= 0 && &c == &g_c[g_vr_meter_row]) g_vr_meter = c.sel;
+      if (c.kind == Kind::Segmented && c.patches[0] == "@vrexpsmooth") g_vr_expsmooth = c.sel;
       if (c.kind == Kind::Segmented && c.patches[0] == "@vrexposure") g_vr_exposure = c.sel;
       if (c.kind == Kind::Toggle && c.patches[0] == "@twothread") g_two_thread = c.sel != 0;
       if (c.kind == Kind::Toggle && c.patches[0] == "@autoplay") g_auto_play = c.sel != 0;
@@ -2638,9 +2786,12 @@ bool SaveSettings() {
       if (c.kind == Kind::Toggle && c.patches[0] == "@skipintro") skip_intro_saved = c.sel != 0;
       if (c.kind == Kind::Toggle && c.patches[0] == "@telemetry") telemetry_saved = c.sel != 0 ? 1 : 0;
       if (c.kind == Kind::Toggle && c.patches[0] == "@triggers") triggers_saved = c.sel != 0 ? 1 : 0;
+      if (c.kind == Kind::Toggle && c.patches[0] == "@novibration") no_vibration_saved = c.sel != 0;
+      if (c.kind == Kind::Toggle && c.patches[0] == "@nomouse") no_mouse_saved = c.sel != 0;
+      if (c.kind == Kind::Toggle && c.patches[0] == "@nohotkeys") no_hotkeys_saved = c.sel != 0;
     }
     ini << "update=" << Narrow(g_folder[0].path) << "\r\nbase=" << Narrow(g_folder[1].path) << "\r\nfps=" << (fps_on ? 1 : 0)
-        << "\r\nfast=" << (fast_on ? 1 : 0) << "\r\nunlocked=" << ((g_fps >= 0 && g_c[g_fps].sel >= 3) ? g_c[g_fps].sel - 2 : 0) << "\r\nskip_gpu_check=" << (g_skip_gpu_check ? 1 : 0) << "\r\nmirror=" << (g_mirror >= 0 ? g_c[g_mirror].sel : 0) << "\r\nlanguage=" << g_lang_id << "\r\naniso=" << (g_aniso >= 0 ? g_c[g_aniso].sel : 0) << "\r\nup=" << (g_up >= 0 ? g_c[g_up].sel : 0) << "\r\nsharpness=" << (g_sharp >= 0 ? g_c[g_sharp].sel : 80) << "\r\nfps_cap=" << (g_fps_cap >= 0 && g_c[g_fps_cap].sel < g_c[g_fps_cap].max ? g_c[g_fps_cap].sel : 0) <<"\r\nhdr=" << (g_hdr >= 0 ? g_c[g_hdr].sel : 0) << "\r\nhdr_paper=" << (g_hdr_paper >= 0 ? g_c[g_hdr_paper].sel : 350) << "\r\nhdr_peak=" << (g_hdr_peak >= 0 ? g_c[g_hdr_peak].sel : 1000) << "\r\naa=" << (g_aa >= 0 ? g_c[g_aa].sel : 0) << "\r\nfgen=" << (g_fgen >= 0 ? g_c[g_fgen].sel : fgen_saved) <<"\r\nname=" << Narrow(g_name) << "\r\nprofile=" << (g_profile_row >= 0 ? g_c[g_profile_row].sel : 0) << "\r\nonline=" << (g_online_row >= 0 ? g_c[g_online_row].sel : 0) << "\r\nonline_host=" << Narrow(g_online_host) <<"\r\nfull=" << (full_on ? 1 : 0) << "\r\nskip_intro=" << ((g_skip_intro_row >= 0 && g_c[g_skip_intro_row].sel) ? 1 : 0) << "\r\nunlock_all=" << (unlock_all_on ? 1 : 0) << "\r\ndlc_unlock=" << (unlock_on ? 1 : 0) << "\r\noverlays=" << (g_allow_overlays ? 1 : 0) << "\r\nvr=" << (g_vr ? 1 : 0) << "\r\nvr_stereo=" << (g_vr_stereo ? 1 : 0) << "\r\nvr_taa=" << (g_vr_taa ? 1 : 0) << "\r\nvr_smaa=" << (g_vr_smaa ? 1 : 0) << "\r\nvr_aa=" << (g_vr_aa >= 0 ? g_vr_aa : 0) << "\r\nvr_up=" << g_vr_up << "\r\nvr_smooth=" << g_vr_smooth << "\r\nvr_ffr=" << g_vr_ffr << "\r\nvr_edge=" << g_vr_edge << "\r\nvr_auto=" << (g_vr_auto ? 1 : 0) << "\r\nvr_scale=" << g_vr_scale << "\r\nvr_glow=" << g_vr_glow << "\r\nvr_exposure=" << g_vr_exposure << "\r\nauto_play=" << (g_auto_play ? 1 : 0) << "\r\ncheck_updates=" << (g_check_updates ? 1 : 0) << "\r\ndraw_threads=" << (g_two_thread ? 1 : 0) << "\r\n";
+        << "\r\nfast=" << (fast_on ? 1 : 0) << "\r\nunlocked=" << ((g_fps >= 0 && g_c[g_fps].sel >= 3) ? g_c[g_fps].sel - 2 : 0) << "\r\nskip_gpu_check=" << (g_skip_gpu_check ? 1 : 0) << "\r\nmirror=" << (g_mirror >= 0 ? g_c[g_mirror].sel : 0) << "\r\nlanguage=" << g_lang_id << "\r\naniso=" << (g_aniso >= 0 ? g_c[g_aniso].sel : 0) << "\r\nup=" << (g_up >= 0 ? g_c[g_up].sel : 0) << "\r\nsharpness=" << (g_sharp >= 0 ? g_c[g_sharp].sel : 80) << "\r\nfps_cap=" << (g_fps_cap >= 0 && g_c[g_fps_cap].sel < g_c[g_fps_cap].max ? g_c[g_fps_cap].sel : 0) <<"\r\nhdr=" << (g_hdr >= 0 ? g_c[g_hdr].sel : 0) << "\r\nhdr_paper=" << (g_hdr_paper >= 0 ? g_c[g_hdr_paper].sel : 350) << "\r\nhdr_peak=" << (g_hdr_peak >= 0 ? g_c[g_hdr_peak].sel : 1000) << "\r\naa=" << (g_aa >= 0 ? g_c[g_aa].sel : 0) << "\r\nfgen=" << (g_fgen < 0 ? fgen_saved : kSavedFrameGeneration[g_c[g_fgen].sel]) <<"\r\nname=" << Narrow(g_name) << "\r\nprofile=" << (g_profile_row >= 0 ? g_c[g_profile_row].sel : 0) << "\r\nonline=" << (g_online_row >= 0 ? g_c[g_online_row].sel : 0) << "\r\nonline_host=" << Narrow(g_online_host) <<"\r\nfull=" << (full_on ? 1 : 0) << "\r\nskip_intro=" << ((g_skip_intro_row >= 0 && g_c[g_skip_intro_row].sel) ? 1 : 0) << "\r\nunlock_all=" << (unlock_all_on ? 1 : 0) << "\r\ndlc_unlock=" << (unlock_on ? 1 : 0) << "\r\noverlays=" << (g_allow_overlays ? 1 : 0) << "\r\nvr=" << (g_vr ? 1 : 0) << "\r\nvr_stereo=" << (g_vr_stereo ? 1 : 0) << "\r\nvr_taa=" << (g_vr_taa ? 1 : 0) << "\r\nvr_smaa=" << (g_vr_smaa ? 1 : 0) << "\r\nvr_aa=" << (g_vr_aa >= 0 ? g_vr_aa : 0) << "\r\nvr_up=" << g_vr_up << "\r\nvr_smooth=" << g_vr_smooth << "\r\nvr_recentre=" << g_vr_recentre << "\r\nvr_ffr=" << g_vr_ffr << "\r\nvr_edge=" << g_vr_edge << "\r\nvr_ffr_extra=" << g_vr_ffr_extra << "\r\nvr_auto=" << (g_vr_auto ? 1 : 0) << "\r\nvr_scale=" << g_vr_scale << "\r\nvr_glow=" << g_vr_glow << "\r\nvr_meter=" << g_vr_meter << "\r\nvr_exposure_smooth=" << g_vr_expsmooth << "\r\nvr_exposure=" << g_vr_exposure << "\r\nauto_play=" << (g_auto_play ? 1 : 0) << "\r\ncheck_updates=" << (g_check_updates ? 1 : 0) << "\r\ndraw_threads=" << (g_two_thread ? 1 : 0) << "\r\n";
     for (int k = 0; k < kGfxRows; ++k) {
       if (g_gfx[k] >= 0) ini << kGfxKey[k] << g_c[g_gfx[k]].sel << "\r\n";
     }
@@ -2663,6 +2814,7 @@ bool SaveSettings() {
     ini << "fgpace=" << (g_fgpace >= 0 ? g_c[g_fgpace].sel : 0) << "\r\n";
     ini << "telemetry=" << (g_telemetry >= 0 ? g_c[g_telemetry].sel : 0) << "\r\n";
     ini << "triggers=" << (g_triggers >= 0 ? g_c[g_triggers].sel : 0) << "\r\n";
+    ini << "no_vibration=" << no_vibration_saved << "\r\nno_mouse=" << no_mouse_saved << "\r\nno_hotkeys=" << no_hotkeys_saved << "\r\n";
     ini << "fsrver=" << (g_fsrver >= 0 ? g_c[g_fsrver].sel : 0) << "\r\n";
     ini << "neural=" << (g_neural >= 0 ? g_c[g_neural].sel : 0) << "\r\n";
     for (int k = 0; k < 5; ++k) {
@@ -2670,6 +2822,9 @@ bool SaveSettings() {
       if (g_nr_sub[k] >= 0) ini << nr_keys[k] << g_c[g_nr_sub[k]].sel << "\r\n";
     }
     ini << "motion_blur=" << (g_c[g_motion_blur].sel == 1 ? "fast" : "slow") << "\r\n";
+    if (g_raindrop_res >= 0) ini << "raindrop_res=" << g_c[g_raindrop_res].sel << "\r\n";
+    if (g_raindrop_normal_fmt >= 0) ini << "raindrop_normal_fmt=" << g_c[g_raindrop_normal_fmt].sel << "\r\n";
+    if (g_sample_locations >= 0) ini << "sample_locations=" << (g_c[g_sample_locations].sel ? 1 : 0) << "\r\n";
     ini << "bench_track=" << kBenchTracks[g_bench_track].id << "\r\nbench_car=" << kBenchCars[g_bench_car].id
         << "\r\nbench_mode=" << g_c[g_bmode].sel << "\r\nbench_tod=" << g_c[g_btod].sel << "\r\nbench_weather=" << g_c[g_bweather].sel
         << "\r\nbench_rain=" << g_c[g_brain].sel << "\r\nbench_length=" << g_c[g_blen].sel << "\r\n";
@@ -3953,6 +4108,8 @@ std::wstring StartGame(HANDLE* process = nullptr) {
     gc.lens_dust = VrChosen() ? 0 : sel(kGfxDust, 1);  // VR: a camera's lens, not an eye
     gc.heat_haze = sel(kGfxHaze, 1);
     gc.fxaa = sel(kGfxFxaa, 1);
+    gc.ssr = sel(kGfxSsrOn, 1);
+    gc.ssao = sel(kGfxSsao, 1);
     gc.dynamic_res = VrChosen() ? 0 : sel(kGfxDynres, 1);
     const std::wstring graphics_dir = g_data + L"\\graphics";
     bool active = false;
@@ -4085,6 +4242,9 @@ std::wstring StartGame(HANDLE* process = nullptr) {
   }
   if (g_fgen < 0 && !UserEnv(L"BB_FRAME_GEN")) SetEnvironmentVariableW(L"BB_FRAME_GEN", L"off");
   if (g_telemetry >= 0 && !UserEnv(L"BB_TELEMETRY") && g_c[g_telemetry].sel == 1) SetEnvironmentVariableW(L"BB_TELEMETRY", L"1");
+  if (g_no_vibration >= 0 && g_c[g_no_vibration].sel == 1 && !UserEnv(L"DC_VIBRATION")) SetEnvironmentVariableW(L"DC_VIBRATION", L"0");
+  if (g_no_mouse >= 0 && g_c[g_no_mouse].sel == 1 && !UserEnv(L"DC_MOUSE_STEERING")) SetEnvironmentVariableW(L"DC_MOUSE_STEERING", L"0");
+  if (g_no_hotkeys >= 0 && g_c[g_no_hotkeys].sel == 1 && !UserEnv(L"DC_HOTKEYS")) SetEnvironmentVariableW(L"DC_HOTKEYS", L"0");
   if (g_triggers >= 0 && g_c[g_triggers].sel == 1) {
     if (!UserEnv(L"BB_ADAPTIVE_TRIGGERS")) SetEnvironmentVariableW(L"BB_ADAPTIVE_TRIGGERS", L"1");
     if (!UserEnv(L"BB_IMPULSE_TRIGGERS")) SetEnvironmentVariableW(L"BB_IMPULSE_TRIGGERS", L"1");
@@ -4094,12 +4254,27 @@ std::wstring StartGame(HANDLE* process = nullptr) {
     const int r = g_c[g_reflex].sel;
     SetEnvironmentVariableW(L"BB_REFLEX", r == 0 ? L"off" : r == 1 ? L"on" : L"boost");
   }
-  if (g_fgen >= 0 && !UserEnv(L"BB_FRAME_GEN")) {
-    const int f = g_c[g_fgen].sel;
-    SetEnvironmentVariableW(L"BB_FRAME_GEN", f == 0 ? L"off" : f == 1 ? L"fsr3" : L"dlss");
+  if (g_raindrop_res >= 0 && !UserEnv(L"BB_RAINDROP_RES")) {
+    SetEnvironmentVariableW(L"BB_RAINDROP_RES", g_c[g_raindrop_res].sel == 1 ? L"2" : L"1");
+  }
+  if (g_raindrop_normal_fmt >= 0 && !UserEnv(L"BB_RAINDROP_HQ_FMT")) {
+    const int f = g_c[g_raindrop_normal_fmt].sel;
+    SetEnvironmentVariableW(L"BB_RAINDROP_HQ_FMT", f == 2 ? L"2" : f == 1 ? L"1" : L"0");
+  }
+  if (g_sample_locations >= 0 && !UserEnv(L"BB_SAMPLE_LOCATIONS")) {
+    SetEnvironmentVariableW(L"BB_SAMPLE_LOCATIONS", g_c[g_sample_locations].sel ? L"1" : L"0");
+  }
+  if (g_vr) {
+    SetEnvironmentVariableW(L"BB_FRAME_GEN", L"off");
+    SetEnvironmentVariableW(L"BB_MFG_UNLOCKER", nullptr);
+  } else if (g_fgen >= 0 && !UserEnv(L"BB_FRAME_GEN")) {
+    const int mode = g_c[g_fgen].sel;
+    constexpr const wchar_t* multipliers[]{nullptr, nullptr, L"2", L"3", L"4", L"3", L"4"};
+    SetEnvironmentVariableW(L"BB_FRAME_GEN", mode == 0 ? L"off" : mode == 1 ? L"fsr3" : L"dlss");
     if (!UserEnv(L"BB_FRAME_GEN_MULTIPLIER"))
-      SetEnvironmentVariableW(L"BB_FRAME_GEN_MULTIPLIER", f == 2 ? L"2" : f == 3 ? L"3" : f >= 4 ? L"4" : nullptr);
-    if (f == 5 && !UserEnv(L"BB_FRAME_GEN_AUTO")) SetEnvironmentVariableW(L"BB_FRAME_GEN_AUTO", L"1");
+      SetEnvironmentVariableW(L"BB_FRAME_GEN_MULTIPLIER", multipliers[mode]);
+    if (!UserEnv(L"BB_FRAME_GEN_AUTO")) SetEnvironmentVariableW(L"BB_FRAME_GEN_AUTO", L"0");
+    if (!UserEnv(L"BB_MFG_UNLOCKER")) SetEnvironmentVariableW(L"BB_MFG_UNLOCKER", mode > 4 ? L"1" : nullptr);
   }
 
   // Disable VK_LAYER_AMD_switchable_graphics_1 (from old AMD drivers) which hangs Vulkan init on hybrid laptops
@@ -4109,8 +4284,8 @@ std::wstring StartGame(HANDLE* process = nullptr) {
     SetEnvironmentVariableW(L"DISABLE_LAYER_AMD_SWITCHABLE_GRAPHICS_1", L"1");
   }
 
-  // Prefer discrete GPU via Windows GPU preference registry
-  {
+  // Isolated VR test builds leave Windows GPU preferences untouched.
+  if (!GetEnvironmentVariableW(L"BB_PORTABLE", nullptr, 0)) {
     const std::wstring exe = GameExe();
     if (Exists(exe)) {
       const std::wstring reg_path = L"Software\\Microsoft\\DirectX\\UserGpuPreferences";
@@ -4172,6 +4347,8 @@ std::wstring StartGame(HANDLE* process = nullptr) {
     const bool smaa = g_vr && VrAa() == kVrAaSmaa;
     SetEnvironmentVariableW(L"BB_VR_SMAA", g_vr ? (smaa ? L"1" : L"0") : nullptr);
   }
+  if (!UserEnv(L"BB_VR_AUTO_RECENTRE"))
+    SetEnvironmentVariableW(L"BB_VR_AUTO_RECENTRE", g_vr ? std::to_wstring(g_vr_recentre).c_str() : nullptr);
   if (!UserEnv(L"BB_VR_SMOOTHING"))
     SetEnvironmentVariableW(L"BB_VR_SMOOTHING", g_vr ? std::to_wstring(g_vr_smooth).c_str() : nullptr);
   if (!UserEnv(L"BB_VR_FFR"))
@@ -4179,6 +4356,10 @@ std::wstring StartGame(HANDLE* process = nullptr) {
   if (!UserEnv(L"BB_VR_AUTO_SIZE"))
     SetEnvironmentVariableW(L"BB_VR_AUTO_SIZE",
                             g_vr && g_vrsize >= 0 && g_c[g_vrsize].sel == kVrSizeAuto ? L"1" : nullptr);
+  if (!UserEnv(L"BB_VR_METER"))
+    SetEnvironmentVariableW(L"BB_VR_METER", g_vr && g_vr_meter_row >= 0 ? std::to_wstring(g_c[g_vr_meter_row].sel).c_str() : nullptr);
+  if (!UserEnv(L"BB_VR_EXPOSURE_SMOOTH"))
+    SetEnvironmentVariableW(L"BB_VR_EXPOSURE_SMOOTH", g_vr ? (g_vr_expsmooth ? L"1" : L"0") : nullptr);
   if (!UserEnv(L"BB_VR_GLOW")) {
     const bool glow = g_vr && g_vr_glow_row >= 0;
     SetEnvironmentVariableW(L"BB_VR_GLOW", glow ? std::to_wstring(g_c[g_vr_glow_row].sel).c_str() : nullptr);
@@ -4187,6 +4368,8 @@ std::wstring StartGame(HANDLE* process = nullptr) {
     const bool scaled = g_vr && g_vrsize >= 0 && g_c[g_vrsize].sel == kVrSizeAuto && g_vr_scale_row >= 0;
     SetEnvironmentVariableW(L"BB_VR_SCALE", scaled ? std::to_wstring(g_c[g_vr_scale_row].sel).c_str() : nullptr);
   }
+  if (!UserEnv(L"BB_VR_FFR_EXTRA"))
+    SetEnvironmentVariableW(L"BB_VR_FFR_EXTRA", g_vr && g_vr_ffr && g_vr_ffr_extra ? L"1" : nullptr);
   if (!UserEnv(L"BB_VR_EDGE_MARGIN"))
     SetEnvironmentVariableW(L"BB_VR_EDGE_MARGIN", g_vr ? std::to_wstring(kEdgeDegrees[g_vr_edge]).c_str() : nullptr);
   static const wchar_t* const kExposureBias[5] = {L"-1", L"-0.5", L"0", L"0.5", L"1"};
@@ -5244,7 +5427,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
   const bool asked = wcsstr(GetCommandLineW(), L"--play") != nullptr;
   const bool play_now = asked || g_auto_play;  // the row that starts the game straight away
   Updater::CleanUp(g_home);
-  if (kOfficialUpdates && g_check_updates && !play_now && !wcsstr(GetCommandLineW(), L"--snapshot")) StartUpdateCheck();
+  if (g_check_updates && !play_now && !wcsstr(GetCommandLineW(), L"--snapshot")) StartUpdateCheck();
   if (play_now) {
     const std::wstring stop = [] {
       if (!FoldersOk()) return std::wstring(L"Open DriveClub.exe once and choose the game folders.");

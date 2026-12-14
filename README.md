@@ -1,25 +1,27 @@
-# DriveClub Recomp VR (unofficial fork)
+# DriveClub Recomp VR
 
-**Play the original DriveClub (PS4, 1.28) in a PC VR headset, through DriveClub Recomp.**
-This is not DriveClub VR: it is the full game with experimental VR added on top.
+**VR12** is an unofficial, experimental Windows build of [DriveClub Recomp 0.5.0](https://github.com/OverkillLabs3/driveclub-recomp/releases/tag/v0.5.0) for the original PS4 game (1.28). It adds OpenXR head tracking, True stereo via Vulkan multiview and alternate-frame stereo (AFR).
 
-- Cockpit view with 6DOF head tracking; the bonnet, bumper, dash and chase cameras follow your head too
-- True stereo (both eyes in every frame) or AFR (alternate frames), picked in the launcher
-- The HUD as a panel in the car, menus on a screen in front of you
-- Each eye drawn at the size your headset asks for and handed over pixel for pixel, with a scale for supersampling
-- Anti-aliasing for the headset: the game's TAA, SMAA or DLSS per eye; glow, exposure, head smoothing and foveated
-  rendering on the launcher's VR tab
-- Exposure made for a headset: no white flashes out of shaded turns, day and night alike
-- Virtual Desktop and SteamVR (OpenXR); Meta Link judders in True stereo
+## Choose a build
 
-**Download:** [test builds on the Releases page](../../releases) · **Setup:** `VR QUICK START.txt` in the zip ([VR README](packaging/vr/README.md))
+| Build | Download | Source |
+| --- | --- | --- |
+| VR12 | [Standard ZIP](https://github.com/igorexa225/driveclub-recomp-vr/releases/download/v0.5.0-vr12/driveclub-recomp-0.5.0-vr12-win64.zip) | [vr](https://github.com/igorexa225/driveclub-recomp-vr/tree/vr) |
+| VR12 Online | [Public server ZIP](https://github.com/igorexa225/driveclub-recomp-vr/releases/download/v0.5.0-vr12/driveclub-recomp-0.5.0-vr12-online-win64.zip) | [vr12-online](https://github.com/igorexa225/driveclub-recomp-vr/tree/vr12-online) |
 
-**Videos:** [game window (left eye)](https://www.youtube.com/watch?v=bggpZ7TnL6A) · [recorded in the headset](https://www.youtube.com/watch?v=MXfFgH9S0eQ)
+Both ZIPs are standalone builds. Extract each into its own folder. The [VR12 release](https://github.com/igorexa225/driveclub-recomp-vr/releases/tag/v0.5.0-vr12) includes checksums for both. The automatic GitHub source archives on that release correspond to standard VR12.
 
-Status: experimental test builds (latest: vr8, on DriveClub Recomp 0.4.2; vr7.1 for 0.4.1), tested on a Quest 2 with an RTX 4070 Ti SUPER (Virtual Desktop and SteamVR).
-VR is off by default; with it off the game runs as in the main project.
+**VR12 Online** adds experimental public lobbies. Choose a unique player name and select **General → Online play → Public server**. Online play defaults to Off. Local checks passed. A live race with another player still needs testing.
 
-Main project: [OverkillLabs3/driveclub-recomp](https://github.com/OverkillLabs3/driveclub-recomp) · VR draft PR: [#177](https://github.com/OverkillLabs3/driveclub-recomp/pull/177)
+## Getting started
+
+Connect your headset before launching the game. Enable VR on the VR tab and start with **True stereo** and **SMAA**. The launcher also offers per-eye DLSS, foveated rendering, exposure controls and head smoothing. VR is off by default.
+
+Tested with Quest 2 through Virtual Desktop and SteamVR on an RTX 4070 Ti SUPER. Meta Link judder remains unresolved.
+
+[Quick start](packaging/vr/VR%20QUICK%20START.txt) · [VR settings and controls](packaging/vr/README.md) · [Left-eye video](https://www.youtube.com/watch?v=bggpZ7TnL6A) · [Headset recording](https://www.youtube.com/watch?v=MXfFgH9S0eQ)
+
+[Main project](https://github.com/OverkillLabs3/driveclub-recomp) · [OpenXR pull request #177](https://github.com/OverkillLabs3/driveclub-recomp/pull/177)
 
 ---
 
@@ -27,7 +29,7 @@ Main project: [OverkillLabs3/driveclub-recomp](https://github.com/OverkillLabs3/
 
 # DriveClub Recomp
 
-**DriveClub for PS4 (version 1.28), running natively on Windows and Linux.**
+**DriveClub for PS4 (version 1.28), running natively on Windows, Linux and macOS.**
 
 <img width="1920" height="1080" alt="s009 20" src="https://github.com/user-attachments/assets/4c0fe155-eae9-4c78-aa24-4a5b154e2b9f" />
 
@@ -35,8 +37,7 @@ The source code is in this repository and the build is on the [Releases](../../r
 
 ## Join our Discord community: https://discord.gg/62b8jceumR
 
-## Planned for the next major release
-- **DLSS/FSR Frame Generation, DLSS up to 4X, FSR up to 2X**
+## Planned
 - **Public online lobby** (being tested on our Discord first)
 - **Further performance and stability improvements**
 
@@ -51,8 +52,8 @@ Nothing to install. Your own files are never modified or copied, and the folders
 
 Logs are in the `logs` folder.
 
-### Linux (x86_64)
-The AppImage is built by the [AppImage workflow](.github/workflows/appimage.yml), or locally with
+### Linux (x86_64 and ARM, experimental)
+Download the `x86_64` or `aarch64` AppImage from the [Releases](../../releases) page, or build it with
 `bash packaging/appimage/build-appimage.sh <version>` (see [BUILDING.md](BUILDING.md#linux-x86_64)).
 It uses the same game dumps and keeps its settings, prepared image, saves and logs in a
 `data/` folder beside the AppImage whenever that folder is writable (otherwise in
@@ -65,29 +66,38 @@ or set `DRIVECLUB_UPDATE_DIR` and `DRIVECLUB_BASE_DIR`. The choice is stored in 
 beside the AppImage; `DRIVECLUB_DATA_DIR` overrides it, and a `portable` marker selects `data/`
 when no folder has been chosen.
 
+### macOS (Apple silicon, experimental)
+1. Download the `.dmg` from the [Releases](../../releases) page and drag **DriveClub** to Applications.
+2. The app is not notarized. After macOS blocks the first start, open **System Settings**, **Privacy & Security** and press **Open Anyway**.
+3. Install Rosetta 2 if it is missing: `softwareupdate --install-rosetta --agree-to-license`.
+4. Open DriveClub, choose your two game folders in the launcher and press **Play**.
+
+Saves, settings and logs are in `~/Library/Application Support/driveclub-recomp`. Frame rates are low on a base M1, and effects that need geometry shaders are skipped.
+
 ## Highlights
 - The game's own x86-64 code runs directly on your CPU, with no CPU emulation. The PS4 system libraries are reimplemented and the GPU commands are translated to Vulkan, similar to Wine and DXVK
 - Playable from the menus through races, photo mode and saves, with trophies and multiplayer: private sessions with friends, and a public lobby that is being tested on our Discord
 - About 60 FPS at 4K in the heaviest scenes on our test PC (RTX 5070 Ti, Ryzen 7 5800X3D), higher in lighter ones, with an unlocked frame rate option in the launcher that keeps the game at its normal speed
 - Runs on NVIDIA, AMD and Intel graphics through Vulkan, with Resizable BAR used automatically where the driver allows it
+- Frame generation with DLSS or FSR 3.1, and HDR output
 - Keyboard racing layout and any gamepad (Xbox, PlayStation, Switch Pro, 8BitDo)
 - Steering wheels with force feedback from the car's tyre physics, pedals with clutch, an H-pattern shifter and a USB handbrake
 - DLC content (add-on cars, bikes, tours and livery decals) can be unlocked from the launcher, built from your own game files. Cars you earn by playing still unlock through normal progression
 - A launcher window that resizes from every edge and corner and stays sharp at any display scale
-- A modkit (`dcmod`) with a **Mods** page in the launcher: change tables, cars, tracks, textures, shaders, sound and Lua scripts, or write graphics filters on the HDR picture. See [Modkit](#modkit-mod-the-game) and [Making mods](docs/MODDING.md)
+- A modkit (`dcmod`), in the [`modkit` branch](https://github.com/OverkillLabs3/driveclub-recomp/tree/modkit), with a **Mods** page in the launcher: change tables, cars, tracks, textures, shaders, sound and Lua scripts, or write graphics filters on the HDR picture. See [Modkit](#modkit-mod-the-game) and [Making mods](docs/MODDING.md)
 
 ## Modkit: mod the game
 
-DriveClub Recomp comes with **dcmod**, a modkit for the game's own files. `dcmod.exe` sits next to `DriveClub.exe`, and the `modkit` folder has the documentation, ready-made examples and a Blender add-on (the same pages are in [docs/modding](docs/modding/README.md)). A mod is a folder with a `mod.json`, replacement files and small patches. Patches are applied to your own copy of the game data, so a mod contains none of the game's data, and several mods can change the same file as long as they change different things. The **Mods** page of the launcher imports, orders, switches on and off, and sets up mods.
+DriveClub Recomp has **dcmod**, a modkit for the game's own files. It is in the [`modkit` branch](https://github.com/OverkillLabs3/driveclub-recomp/tree/modkit) and is not part of the downloads yet: build it from that branch. The branch has the documentation (`docs/modding`), ready-made examples and a Blender add-on. A mod is a folder with a `mod.json`, replacement files and small patches. Patches are applied to your own copy of the game data, so a mod contains none of the game's data, and several mods can change the same file as long as they change different things. The **Mods** page of the launcher imports, orders, switches on and off, and sets up mods.
 
 - **Tables, text and settings:** vehicle and track tables, language files, camera files, graphics settings and XML data.
 - **Cars and tracks:** give a car another car's model, make a car under a new name with its own model files and physics row, or copy a track under a new name. Export car and track models to glTF, edit them in Blender and import them back.
 - **Textures, shaders and sound:** convert textures to and from DDS and PNG, dump the game's shaders and replace them, replace a sound with your own WAV or music and choose what an event plays.
 - **Lua scripts:** run your own scripts in the game with live car data (speed, gears, tyre forces, position), the cars of the race, the camera and the sun, your own HUD, panels with buttons and sliders over the game, the time of day and the weather, and settings that stay between runs.
-- **Graphics mods:** write a shader that runs on the finished picture or on the linear HDR picture before the game's own tone mapping, with the scene depth, motion and the sun available. The download ships no filter, so the game looks as it always did until you add one. Example filters (a sky with clouds, volumetric fog, ambient occlusion, light shafts, a wet road, tone mapping, bloom, colour grading) are in the source repository under `tools/modkit/examples`.
+- **Graphics mods:** write a shader that runs on the finished picture or on the linear HDR picture before the game's own tone mapping, with the scene depth, motion and the sun available. No filter is installed by default, so the game looks as it always did until you add one. Example filters (a sky with clouds, volumetric fog, ambient occlusion, light shafts, a wet road, tone mapping, bloom, colour grading) are in the `modkit` branch under `tools/modkit/examples`.
 - **Plugins and agents:** native DLL plugins can hook the game's code (opt-in), and `dcmod mcp` lets an AI agent browse the game files and make mods.
 
-Start with [Getting started](docs/modding/getting-started.md). Only use mods from people you trust: a mod can contain scripts and plugins.
+Start with [Getting started](https://github.com/OverkillLabs3/driveclub-recomp/blob/modkit/docs/modding/getting-started.md) in the `modkit` branch. Only use mods from people you trust: a mod can contain scripts and plugins.
 
 ## Controls
 Any gamepad works. Keyboard, mouse and gamepad can be used at the same time.
@@ -112,6 +122,8 @@ Button prompt icons can be configured in the launcher under **Driving > Controll
 | Pause | Esc / P |
 | D-pad | Arrow keys |
 | Look around | I J K L or the mouse |
+
+The launcher can turn off controller vibration and mouse steering, and on Windows the in-game shortcut keys below.
 
 F2 shows how far the clutch, brake and throttle are pressed, as bars with their percentage in the bottom left corner (a pedal at full travel is drawn bright and outlined; without a wheel it shows the gamepad's triggers). The launcher's "Show pedal inputs" turns it on at startup. Page Up and Page Down make the picture brighter or darker (the launcher's Picture card has the same brightness, contrast and gamma). F4 shows all three: each press of F4 picks the next one for Page Up and Page Down. Changes are kept for the next start. F5 and F6 narrow and widen the view. F7 turns mouse look on or off. F9 and F10 are the anti-aliasing keys above. F11 switches neural rendering off and on and Shift+F11 picks its next style. Print Screen saves a screenshot. F12 cycles the performance overlay through hidden, compact and expanded views. If the launcher enables it at startup, it starts compact. The overlay includes a raw present-time graph and rolling 60-second 1% / 0.1% low FPS (averages of the slowest frame times, after a 10-second warm-up). Text readouts refresh every 100 ms (10 Hz); FPS retains its original smoothing. Samples are collected every present, including while hidden. On supported Windows game builds it also shows the track, current time of day, time compression, resolved cloud-cover preset and current precipitation intensity. Set `BB_SCENE_OVERLAY=0` to keep only the original readouts. With HDR on, Page Up and Page Down set the HDR brightness instead. The bindings are in `data\user\input_config\default.ini` and can be changed there.
 
@@ -158,6 +170,21 @@ The **Field of view** slider on the **Assists and view** page sets the view from
 
 Tested with a Moza R3, a Fanatec 8 Nm direct drive base with ClubSport Pedals and a Fanatec handbrake plugged into the pedals, and a Logitech Driving Force Shifter. On some PCs Windows takes a long time to list game controllers; the game then starts later and pauses when a controller is plugged in while it runs.
 
+## Frame generation
+
+**Graphics**, **Frame rate**, **Frame generation** in the launcher, off by default. It works in SDR and HDR.
+- **FSR 3.1 (2x):** any graphics card, AMD and Intel included.
+- **DLSS (2x):** GeForce RTX 40 or newer.
+- **DLSS (3x) and (4x):** GeForce RTX 50.
+
+**F8** pauses or resumes it in the game. It adds a little delay and works best when the game already runs at 45 FPS or more. The Linux launcher offers it too.
+
+### Optional MFG Unlocker
+
+Place [MFG Unlocker 1.7.3](https://github.com/dashdogy/MFG-Unlocker/releases/tag/v1.7.3) in `runtime/MFGUnlocker.dll` with a compatible NVIDIA `nvngx_dlssg.dll` in `runtime/`. Restart the launcher and select **DLSS MFG (3x)** or **DLSS MFG (4x)**. These modes load the optional module. The tested combination on RTX 4050 used NVIDIA 310.9.16 and driver 621.01.
+
+The experimental RTX 20/30 path requires a [Streamline-enabled build](BUILDING.md#game-runtime). Copy `sl.interposer.dll`, `sl.common.dll`, `sl.dlss_g.dll`, `sl.pcl.dll`, `sl.reflex.dll` and `nvngx_dlssg.dll` from Streamline 2.14.16 to `runtime/streamline/`. Match the game output aspect ratio to the window or fullscreen display. This Vulkan path has been verified on RTX 4050. RTX 20/30 hardware testing is pending.
+
 ## Settings
 The window that opens when you start `DriveClub.exe` has every setting. Press **Play** to save them; they are kept for later starts.
 
@@ -199,7 +226,7 @@ The window that opens when you start `DriveClub.exe` has every setting. Press **
 
 **Lock to horizon** and **Camera shake** (Driving tab): keep the horizon level in corners (cockpit or all views), and lower how much the camera shakes.
 
-**Skip the hardware check:** the launcher checks that your processor and graphics card can run the game (a processor with AVX, BMI1, LZCNT and MOVBE, and Vulkan 1.3). If it ever refuses hardware that works, turn this on to start anyway.
+**Skip the hardware check:** the launcher checks that your processor and graphics card can run the game (a processor with AVX, and Vulkan 1.3). If it ever refuses hardware that works, turn this on to start anyway.
 
 ## Benchmark
 The **Benchmark** card in the launcher measures how the game runs with your settings. Choose the track, car, time of day, weather, rain and length, then press **Run benchmark**. The game starts straight into the event, the AI drives, and the game closes by itself when it is done. The launcher then shows the average frame rate and the **1% and 0.1% lows** (the average of the slowest 1% and 0.1% of frames). The result is also in `data\user\benchmark\result.txt` and `logs\launcher.log`. Under the result, the card says what the game actually ran with (render and output resolution, frame limit, anti-aliasing); point at it to see every setting.
@@ -224,11 +251,11 @@ A second line, `Benchmark: ran render=... output=... fps_limit=... aa=...`, list
 - You must supply your own, legally obtained dump of the game. No game files are included.
 - **Tested with:** DriveClub, title ID `CUSA00093`, version 1.28. The European release (`CUSA00003`) version 1.28 is accepted too and has been played less. Other versions and repacked dumps have not been tested and may not work.
 - SmartScreen may warn (*More info*, then *Run anyway*). Verify with the checksum.
-- Requires Windows 10/11 64-bit, a processor from Intel Haswell (2013) or AMD Excavator or Ryzen onward, and a graphics card with a Vulkan 1.3 driver. About 40 GB of free space is needed for the game dumps.
+- Requires Windows 10/11 64-bit, a processor with AVX (Intel from 2nd or 3rd generation Core, such as Ivy Bridge, or AMD Ryzen), and a graphics card with a Vulkan 1.3 driver. About 40 GB of free space is needed for the game dumps.
 
 ## Building from source
-See [BUILDING.md](BUILDING.md). The Linux build produces a native AppImage (`packaging/appimage/build-appimage.sh`);
-the same document lists its dependencies.
+See [BUILDING.md](BUILDING.md). The Linux build produces a native AppImage (`packaging/appimage/build-appimage.sh`) and the macOS build a disk image (`packaging/macos/package.sh`);
+the same document lists the Linux dependencies.
 
 ## Reporting problems
 Open an [issue](../../issues/new/choose) and fill in the form. **Attach the bug report**: without it an issue usually cannot be solved. In the launcher press **Save a bug report** (General tab). It makes `bug-report.zip` next to `DriveClub.exe` with everything below and your settings, and no game files. Drag that file into the issue.
@@ -241,6 +268,8 @@ By hand, the same files are in the `logs` folder:
 Also say what you were doing when it happened (menu, loading, which event and car).
 
 ## Credits
+Built on [bbport](https://github.com/deadinside28/bloodborne_pc) by deadinside28, with its [Windows port](https://github.com/Supermedo/bloodborne_pc) by Supermedo, and on the [shadPS4](https://github.com/shadps4-emu/shadPS4) emulator, whose video core and system libraries this project uses.
+
 The community patches for DriveClub are by Kravickas, TonySSS, ZipperedRain, kalaposfos, squidbus, illusion and u/Charlie_Muggins.
 
 Also used: [SDL3](https://github.com/libsdl-org/SDL) and [FFmpeg](https://ffmpeg.org).

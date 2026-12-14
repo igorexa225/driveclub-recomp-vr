@@ -33,6 +33,7 @@
 //                        smooth_turn = 0.05 and smooth_move = 0.1 (how fast it lets go, per degree/s and per cm/s)
 //   frame_pose = 1       each frame is stated to the headset with the turn it was really drawn with (the game turns
 //                        the camera up to a few degrees after the hook: its view-projection's axes); 0: the hook's
+//   frame_pose_max = 45  frame_pose states a turn after the hook up to this many degrees (a fast nod: 10-23)
 //   cockpit_vfov = 90    the driver's head camera's vertical field of view in the headset, degrees (VR sets the
 //                        game's field of view for it while on: SetFieldOfView; F5/F6 do not apply then)
 //   screen_vfov = 40     the height of the still screen, degrees
@@ -84,6 +85,7 @@ void SetShift(float shift);
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -147,7 +149,8 @@ struct Functions {
 
 struct Settings {
     bool afr = true, rigid = true, smoothing = true;
-    bool auto_recentre = true; // recentre on getting into the car (after 3 s or more out of the cockpit view)
+    int auto_recentre = 1; // recentre on getting into the car: 1 the first time after the start, 2 every time (after
+                           // 3 s or more out of the car, the key too), 0 only by the key
     bool diag = false; // diag = 1: the hook goes in without a headset too and logs the game's head point
     float ipd = 0.063f;
     float seat[3] = {0.0f, 0.0f, 0.0f}; // from the game's own head point (each car its own); vr_seat.ini keeps the keys
@@ -166,6 +169,14 @@ struct Settings {
     // size it asks for), resampled here (Lanczos, linear light): the runtime shows it pixel for pixel. 0: the drawn
     // picture's part the runtime sees, which it stretches itself (19% at a 5 degree edge margin). The / key.
     bool resample = true;
+    bool eye_copy = true; // pixel for pixel: the SMAA result's part shown is copied, no shader pass (0: the shader)
+    // resample_kernel = 0 to 4: what the resample does when the scene has more pixels than the headset's picture (the
+    // Headset picture scale above 100). 0: nothing, the runtime gets the drawn pixels of its angles as they are and
+    // takes them to the headset itself, as other games' supersampling does (the sharpest: in SteamVR any filter of ours
+    // before the runtime's own lost detail, 2026-11-10). 1 to 4, our filter down to the runtime's size: 1 Lanczos 2
+    // widened by all of the supersampling (the softest, vr9), 2 Lanczos 3 widened by all of it, 3 Lanczos 3 widened by
+    // half of it, 4 Lanczos 3 not widened. Shift and the / key go through them (ResampleKernel).
+    int resample_kernel = 0;
     // half_rate = 1: the game's frame limit is half the headset's rate (FrameLimitHz; the , key)
     bool half_rate = false;
     bool ipd_set = false; // ipd given in vr.ini
@@ -175,7 +186,12 @@ struct Settings {
     bool draw_trace = false;
     // the head pose stated for a frame takes the turn the game gave the camera after the hook (frame_pose)
     bool frame_pose = true;
-    uint64_t hidden[16]{};
+    // frame_pose_max: a turn after the hook up to this many degrees is stated. The game draws a frame with the camera of
+    // a moment before the hook's (at 30-60 FPS 1-4 degrees behind a still head), so a fast nod (150-300 degrees/s)
+    // left the frame 10-23 degrees behind: with the old 10 such frames were stated at the hook's turn and the
+    // picture jumped up and down by that much.
+    float frame_pose_max = 45.0f;
+    uint64_t hidden[32]{};
     // dump_each = 1: hide_shader's list is not hidden in play; the = key saves one frame as it is and then one frame
     // with each of them hidden alone (EyeDump, DumpHide)
     bool dump_each = false;
@@ -195,9 +211,13 @@ struct Settings {
     // glow = <percent>: the game's glow (its bloom, a blurred copy of the picture added over it) in true stereo, 100 as
     // the game draws it (GlowScale; BB_VR_GLOW, Shift and the \ key)
     int glow = 100;
-    // exposure_log = 1: the game's auto-exposure value twice a second with the head's pitch (ExposureLog)
+    // exposure_log = 1: the game's auto-exposure value four times a second with the head's pitch, in flat play too
     bool exposure_log = false;
     bool jitter_log = false; // JitterLog
+    // pose_log = 1 (development): the moments a frame may be stated to the headset with another turn than it was drawn
+    // with (a camera jump after the hook, a frame without its camera, the head smoothing starting over), with the
+    // head's speed and pitch then, and each second the head turns fast (PoseLog)
+    bool pose_log = false;
     // dev_keys = 1 (or draw_trace): the keys for comparing and saving pictures (7, 8, 9, - ` . , / ' \ ; =). Without it
     // only recentring, the seat and the exposure ([ ]) answer: the rest of the keyboard is the game's.
     bool dev_keys = false;
@@ -212,6 +232,27 @@ struct Settings {
     // the turn opened up; a few seconds of that now move it by a fraction of a stop, while a sunset in a race (a
     // slower change) is followed as the game sets it. No fixed ceiling: night tracks need 7-9 stops more than day.
     float exposure_rate = 3.0f;
+    // exposure_gate: once the game has wanted a picture brighter (by half a stop or more) than the one shown for this
+    // many seconds, the exposure_rate cap lets go and the exposure follows the game (exposure_time). A shaded turn or
+    // trees pass within it and stay capped; a tunnel or a long shade does not (capped, a tunnel stayed 9 stops too
+    // dark). 0: always capped, as in vr7. Replayed (with exposure_down 0.5) on a 2-minute headset log with a tunnel:
+    // swings 0.54 stop in 2 s (the game's own 0.77, flat play 0.45; vr7 0.21), on average 0.24 stop darker than the
+    // game (vr7 0.71), in the tunnel at most 2.8 stops darker (vr7 8.7) and within a stop of it after about 1.5 s.
+    float exposure_gate = 1.5f;
+    // exposure_down: the seconds it takes to darken (exposure_time is for brightening). Out of a tunnel, after the
+    // gate let the exposure follow the game up, 1 s left the road 2.5 stops brighter than the game's for a while;
+    // 0.5 s at most 1.1 stops (on the same log), with swings 0.54 instead of 0.51.
+    float exposure_down = 0.5f;
+    // meter_middle: the game meters the whole eye, and in the headset that is mostly the dark cabin (roof, pillars, the
+    // legs), so it brightens the outside until the road, the walls and the cars wash out. With this the exposure follows
+    // the middle of the eye instead, the part a 16:9 screen shows (60 degrees high), as the game was made for:
+    // 1 = fully (the default: on a measured race the middle was 1.4-1.8 stops brighter than the whole eye, and that
+    // looked right in the headset, overcast and readable), 0.5 = half way (log), 0 = the game's own metering.
+    float meter_middle = 1.0f;
+    // exposure_smooth = 1: our own smoothing of the game's exposure (exposure_time, exposure_down, exposure_hold,
+    // exposure_rate, exposure_gate), made while the game metered the whole cabin; 0 (the default): the game's own speed,
+    // a tunnel's brightness at once (the launcher's "Smooth exposure changes in VR")
+    bool exposure_smooth = false;
     float ffr_inner = 35.0f, ffr_outer = 42.0f, ffr_down = 0.8f;
     // hide_target = <hex> ...: draws into a render target at these guest addresses are skipped (the audit's names)
     uint64_t hidden_targets[4]{};
@@ -265,6 +306,8 @@ struct State {
     bool room_moved = false;       // the runtime said its room (LOCAL) moves
     // the recentred head
     bool have_centre = false;
+    bool manual_centre = false; // the player recentred by the key: their aim (the wheel lined up) is kept from then on
+    bool auto_centred = false;  // recentred on getting into the car (done once after the start)
     float centre_yaw = 0.0f;
     XrVector3f centre_position{0, 0, 0};
 } st;
@@ -282,6 +325,7 @@ std::atomic<bool> hud_layer_off{false};    // the ` key: the HUD's own layer lef
 constexpr int kHeadsetSeries = 8;     // the . key: frames saved
 std::atomic<int> headset_shot{0};       // the . key: frames still to save (the first: both eyes as PNGs)
 std::atomic<bool> resample_key_off{false}; // the / key: the runtime's own stretch, to compare
+std::atomic<int> resample_kernel_key{-1};   // Shift and the / key: the resample's filter (-1: as vr.ini says)
 std::atomic<int> half_rate_key{-1};         // the , key: half the headset's rate on (1) or off (0); -1 vr.ini's
 std::atomic<bool> ffr_key_off{false};  // the ' key: foveated rendering off to compare (FfrOn)
 std::atomic<long long> cockpit_since_us{0}; // when the in-car view began (0: not in it), for exposure_rate
@@ -444,6 +488,21 @@ int KeyCode(const char* name) {
 // BB_VR_SMAA = 0 or 1, BB_VR_GLOW = percent, BB_VR_SMOOTHING = 0 (off), 1 (light) or 2 (strong). They come after
 // vr.ini.
 void LauncherSettings() {
+    if (const char* v = std::getenv("BB_VR_METER"); v && *v) {
+        settings.meter_middle = std::clamp(float(std::atof(v)) / 100.0f, 0.0f, 1.0f);
+        std::printf("VR: the exposure meters the middle of the eye %.0f%%\n", settings.meter_middle * 100.0f);
+    }
+    if (const char* v = std::getenv("BB_VR_EXPOSURE_SMOOTH"); v && *v) {
+        settings.exposure_smooth = *v != '0';
+        std::printf("VR: exposure changes %s\n", settings.exposure_smooth ? "smoothed (ours)" : "at the game's own speed");
+    }
+    if (const char* v = std::getenv("BB_VR_AUTO_RECENTRE"); v && *v) {
+        settings.auto_recentre = std::clamp(std::atoi(v), 0, 2);
+        std::printf("VR: recentring on getting into the car: %s\n",
+                    settings.auto_recentre == 0   ? "off (only by the key)"
+                    : settings.auto_recentre == 1 ? "the first time after the start"
+                                                  : "every time");
+    }
     if (const char* v = std::getenv("BB_VR_SMOOTHING"); v && *v) {
         // Light: 2 Hz still, about 7 Hz at 5 cm/s or 20 degrees/s (a few hundredths of a second behind). Strong (the
         // earlier default): 0.5 Hz still, 1 Hz at 5 cm/s: a slow lean was about a sixth of a second behind.
@@ -504,7 +563,7 @@ void ReadSettings() {
             BbSettings::Get().dlss_model = c == 'k' ? 11 : c == 'l' ? 12 : c == 'm' ? 13 : 0;
             continue;
         }
-        // hide_shader = dc8e480a 44606ffd: draws with these vertex or pixel shaders are skipped (up to 16, hex)
+        // hide_shader = dc8e480a 44606ffd: draws with these vertex or pixel shaders are skipped (up to 32, hex)
         char list[200] = "";
         if (std::sscanf(line, " hide_shader = %199[^\r\n#]", list) == 1) {
             char* at = list;
@@ -555,13 +614,16 @@ void ReadSettings() {
         if (k == "afr") settings.afr = value != 0;
         else if (k == "rigid") settings.rigid = value != 0;
         else if (k == "smoothing") settings.smoothing = value != 0;
-        else if (k == "auto_recentre") settings.auto_recentre = value != 0;
+        else if (k == "auto_recentre") settings.auto_recentre = std::clamp(int(value), 0, 2);
         else if (k == "diag") settings.diag = value != 0;
         else if (k == "draw_trace") settings.draw_trace = value != 0;
         // audit = 1: the multiview audit (BB_VR_AUDIT), the passes that give both eyes one eye's picture, in the log
         else if (k == "audit" && value != 0) _putenv("BB_VR_AUDIT=1");
         // gpu_profile = 1: the GPU time of each pass in the log (BB_GPU_PROFILE; the diagnostics build only)
         else if (k == "gpu_profile" && value != 0) _putenv("BB_GPU_PROFILE=1");
+        // ffr_extra = 1: foveated rendering also for the reflection trace and the ambient occlusion (the launcher's
+        // "Foveated reflections and occlusion" sets it as well)
+        else if (k == "ffr_extra" && value != 0) _putenv("BB_VR_FFR_EXTRA=1");
         else if (k == "dump_each") settings.dump_each = value != 0;
         else if (k == "game_taa") settings.game_taa = value != 0;
         else if (k == "edge_margin" && value >= 0.0f && value <= 10.0f) settings.edge_margin = value;
@@ -571,19 +633,27 @@ void ReadSettings() {
         else if (k == "glow" && value >= 0.0f && value <= 100.0f) settings.glow = int(value + 0.5f);
         else if (k == "exposure_log") settings.exposure_log = value != 0;
         else if (k == "jitter_log") settings.jitter_log = value != 0;
+        else if (k == "pose_log") settings.pose_log = value != 0;
         else if (k == "dev_keys") settings.dev_keys = value != 0;
         else if (k == "exposure_filter") settings.exposure_filter = value != 0;
         else if (k == "exposure_bias" && value >= -4.0f && value <= 4.0f) settings.exposure_bias = value;
         else if (k == "exposure_time" && value >= 0.0f && value <= 10.0f) settings.exposure_time = value;
         else if (k == "exposure_hold" && value >= 0.0f && value <= 90.0f) settings.exposure_hold = value;
         else if (k == "exposure_rate" && value >= 0.0f && value <= 600.0f) settings.exposure_rate = value;
+        else if (k == "exposure_gate" && value >= 0.0f && value <= 60.0f) settings.exposure_gate = value;
+        else if (k == "exposure_down" && value >= 0.0f && value <= 10.0f) settings.exposure_down = value;
+        else if (k == "meter_middle" && value >= 0.0f && value <= 1.0f) settings.meter_middle = value;
+        else if (k == "exposure_smooth") settings.exposure_smooth = value != 0;
         else if (k == "ffr_inner" && value >= 5.0f && value <= 80.0f) settings.ffr_inner = value;
         else if (k == "ffr_outer" && value >= 5.0f && value <= 85.0f) settings.ffr_outer = value;
         else if (k == "ffr_down" && value >= 0.3f && value <= 2.0f) settings.ffr_down = value;
         else if (k == "frame_pose") settings.frame_pose = value != 0;
+        else if (k == "frame_pose_max" && value >= 0.0f && value <= 180.0f) settings.frame_pose_max = value;
         else if (k == "ipd" && value > 0.0f && value < 0.2f) settings.ipd = value, settings.ipd_set = true;
         else if (k == "runtime_fov") settings.runtime_fov = value != 0;
         else if (k == "resample") settings.resample = value != 0;
+        else if (k == "eye_copy") settings.eye_copy = value != 0;
+        else if (k == "resample_kernel" && value >= 0 && value <= 4) settings.resample_kernel = int(value);
         else if (k == "half_rate") settings.half_rate = value != 0;
         else if (k == "seat_x") settings.seat[0] = value;
         else if (k == "seat_y") settings.seat[1] = value;
@@ -746,6 +816,32 @@ float AngleDeg(const XrQuaternionf& a, const XrQuaternionf& b) {
     const float d = std::fabs(a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w);
     return 2.0f * std::acos(std::fmin(1.0f, d)) * 180.0f / Pi;
 }
+// pose_log: the head's turning speed (degrees/s) and pitch as the last frame was stated
+std::atomic<float> pose_log_speed{0.0f}, pose_log_pitch{0.0f};
+void PoseLog(const char* format, ...) {
+    if (!settings.pose_log) {
+        return;
+    }
+    // at most 20 lines a second
+    static std::atomic<long long> window_us{0};
+    static std::atomic<int> lines{0};
+    const long long now = NowUs();
+    if (now - window_us.load() > 1000000) {
+        window_us.store(now);
+        lines.store(0);
+    }
+    if (lines.fetch_add(1) >= 20) {
+        return;
+    }
+    char text[320];
+    va_list args;
+    va_start(args, format);
+    std::vsnprintf(text, sizeof text, format, args);
+    va_end(args);
+    std::printf("VR pose %.2f s: %s (head %.0f deg/s, pitch %+.0f)\n", double(now % 100000000000LL) / 1e6, text,
+                pose_log_speed.load(), pose_log_pitch.load());
+    std::fflush(stdout);
+}
 XrQuaternionf Nlerp(XrQuaternionf a, XrQuaternionf b, float t) {
     if (a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w < 0.0f) {
         b = {-b.x, -b.y, -b.z, -b.w};
@@ -888,6 +984,10 @@ XrPosef Steady(const XrPosef& raw) {
     HeadFilter& f = head_filter;
     const long long now = NowUs();
     if (!settings.smoothing || !f.init || now - f.time_us > 200000) {
+        if (settings.smoothing && f.init) {
+            PoseLog("the head smoothing starts over after %.0f ms, %.1f degrees behind the head",
+                    double(now - f.time_us) / 1000.0, AngleDeg(f.pose.orientation, raw.orientation));
+        }
         f = {true, now, raw, 0.0f, 0.0f};
         return raw;
     }
@@ -1457,7 +1557,10 @@ extern "C" __attribute__((ms_abi)) uint64_t bbvr_scene_camera_hook(uint64_t came
     }
     const float ratio = proj[5] / proj[0] / aspect;
     const float vfov = 2.0f * std::atan(1.0f / proj[5]) * 180.0f / Pi;
-    const bool other_fov = std::fabs(vfov - game_vfov.load()) >= 3.0f;
+    // A wider angle than asked for, while the head hook runs, is still the driver's head camera: the buggy's boost
+    // widens it (tens of degrees); the eyes' own angles replace it below. A narrower one is another camera.
+    const float asked = game_vfov.load();
+    const bool other_fov = vfov <= asked - 3.0f || vfov >= asked + 60.0f;
     const bool stale = NowUs() - hook_time_us.load() > 300000;
     if (settings.diag && ratio >= 0.96f && ratio <= 1.045f) {
         std::scoped_lock lock{pdiag.mutex};
@@ -1856,7 +1959,20 @@ struct ResamplePush {
     float offset[2]; // the scene position of the left top corner
     float encode;
     float power, contrast, brightness;
+    float lobes, widen; // the kernel (ResampleKernel)
 };
+
+// The resample's filter: Lanczos lobes and how much of the supersampling widens it (vr.ini resample_kernel)
+int ResampleKernel() {
+    const int key = resample_kernel_key.load(std::memory_order_relaxed);
+    return key >= 0 ? key : settings.resample_kernel;
+}
+constexpr int kKernels = 5;
+constexpr float kKernelLobes[kKernels] = {1.0f, 2.0f, 3.0f, 3.0f, 3.0f};
+constexpr float kKernelWiden[kKernels] = {0.0f, 1.0f, 1.0f, 0.5f, 0.0f};
+constexpr const char* kKernelName[kKernels] = {
+    "none, the drawn pixels go to the runtime as they are", "Lanczos 2, widened (the softest, vr9)",
+    "Lanczos 3, widened", "Lanczos 3, widened by half", "Lanczos 3, not widened"};
 
 struct WindowPush {
     float size[2];
@@ -2190,6 +2306,22 @@ std::vector<PictureDump> picture_dumps;
 
 void ReadKeys() {
 #ifdef _WIN32
+    // The keys are read system-wide: only while one of the game's windows is in front, or typing in a chat (a 0, a [)
+    // recentred the view and changed the exposure.
+    {
+        DWORD pid = 0;
+        const HWND front = GetForegroundWindow();
+        const bool ours = front && GetWindowThreadProcessId(front, &pid) && pid == GetCurrentProcessId();
+        static bool was_ours = true;
+        if (ours != was_ours) {
+            was_ours = ours;
+            std::printf("VR: the game's window %s\n", ours ? "is in front again: the VR keys work"
+                                                         : "is not in front: the VR keys wait for it");
+        }
+        if (!ours) {
+            return;
+        }
+    }
     // Recentre, and the seat up/down, left/right and forward/back by 2 cm (Ctrl: 10 cm): the keys of vr.ini (the
     // number row 0, 2/1, 5/6, 4/3 by default) or the keypad (5, 8/2, 4/6, 9/3).
     const bool dev = settings.dev_keys || settings.draw_trace;
@@ -2203,6 +2335,11 @@ void ReadKeys() {
             std::scoped_lock lock{head_mutex};
             if (k == 0) {
                 st.have_centre = false;
+                const bool row = (GetAsyncKeyState(settings.keys[k]) & 0x8000) != 0;
+                std::printf("VR: the recentre key (%s)%s\n", row ? "the number row's" : "keypad 5",
+                            !st.manual_centre && settings.auto_recentre == 1 ? ": no more recentring on getting into the car"
+                                                                        : "");
+                st.manual_centre = true;
             } else if (k == 8 && Vulkan::Vr::Multiview::Requested()) {
                 mv_shift_on = !mv_shift_on;
                 std::printf("VR: multiview eye offset %s\n", mv_shift_on ? "on" : "off (both eyes the same)");
@@ -2286,8 +2423,19 @@ void ReadKeys() {
     was_half = half_down;
     // The / key: the resample to the runtime's angles off and on (to compare)
     static bool was_resample = false;
-    const bool resample_down = dev && settings.resample && BbVr::Active() &&
-                               (GetAsyncKeyState(VK_OEM_2) & 0x8000) != 0;
+    const bool slash = dev && settings.resample && BbVr::Active() && (GetAsyncKeyState(VK_OEM_2) & 0x8000) != 0;
+    const bool slash_shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+    const bool resample_down = slash && !slash_shift;
+    // Shift and the / key: the resample's next filter
+    static bool was_kernel = false;
+    const bool kernel_down = slash && slash_shift;
+    if (kernel_down && !was_kernel) {
+        const int next = (ResampleKernel() + 1) % kKernels;
+        resample_kernel_key = next;
+        std::printf("VR: the resample's filter %d: %s (Shift and the / key)\n", next, kKernelName[next]);
+        std::fflush(stdout);
+    }
+    was_kernel = kernel_down;
     if (resample_down && !was_resample) {
         const bool off = !resample_key_off.load();
         resample_key_off = off;
@@ -2712,12 +2860,17 @@ void NoteCameraConstants(const float* data) {
                 const float n = std::sqrt(t.x * t.x + t.y * t.y + t.z * t.z + t.w * t.w);
                 t = {t.x / n, t.y / n, t.z / n, t.w / n};
                 frame_deg = 2.0f * std::acos(std::fmin(1.0f, std::fabs(t.w))) * 180.0f / Pi;
-                if (frame_deg < 10.0f) {
+                const bool within = frame_deg < settings.frame_pose_max;
+                if (within) {
                     view_in_car(b[0], camera_now.view);
                 }
-                if (settings.frame_pose && frame_deg < 10.0f) {
+                if (settings.frame_pose && within) {
                     const Quat h = Mul(ToQuat(camera_now.head.orientation), t);
                     camera_now.head.orientation = {h.x, h.y, h.z, h.w};
+                }
+                if (frame_deg >= 3.0f) {
+                    PoseLog("the game turned the camera %.1f degrees after the hook (%s)", frame_deg,
+                            within ? "stated" : "NOT stated: over frame_pose_max");
                 }
             }
         }
@@ -2788,12 +2941,57 @@ bool EyeDump() {
     return eye_dump.exchange(false);
 }
 
+// ---- metering the middle of the eye (meter_middle) ----------------------------------------------------------------
+std::atomic<float> meter_ratio{1.0f};
+std::atomic<long long> meter_us{0};
+bool MeterWanted() {
+    return Active() && settings.exposure_filter && settings.meter_middle > 0.0f;
+}
+void MeterBox(float* box) {
+    // the part of the left eye a 16:9 screen at the cockpit's 60.18 degrees shows: tangents +-0.5795 up and down,
+    // +-1.0303 to the sides; as fractions of the eye's picture, top-left at 0
+    box[0] = 0.0f, box[1] = 1.0f, box[2] = 0.25f, box[3] = 0.75f;
+    XrFovf fov{};
+    if (!EyeFov(0, fov)) {
+        return;
+    }
+    const float l = std::tan(fov.angleLeft), r = std::tan(fov.angleRight);
+    const float u = std::tan(fov.angleUp), d = std::tan(fov.angleDown);
+    if (!(r > l) || !(u > d)) {
+        return;
+    }
+    const float tv = std::tan(kCockpitVfov * 0.5f * Pi / 180.0f), th = tv * 16.0f / 9.0f;
+    box[0] = std::clamp((-th - l) / (r - l), 0.0f, 1.0f);
+    box[1] = std::clamp((th - l) / (r - l), 0.0f, 1.0f);
+    box[2] = std::clamp((u - tv) / (u - d), 0.0f, 1.0f);
+    box[3] = std::clamp((u + tv) / (u - d), 0.0f, 1.0f);
+}
+void NoteMeter(double full_log, double middle_log) {
+    // in log luminance: the ratio full / middle, the share of it meter_middle asks for, at most 3 stops down and 1 up
+    const double stops = std::clamp((full_log - middle_log) / 0.6931472 * settings.meter_middle, -3.0, 1.0);
+    meter_ratio = float(std::exp2(stops));
+    meter_us = NowUs();
+    static long long logged_us = 0;
+    if (settings.exposure_log && NowUs() - logged_us > 1000000) {
+        logged_us = NowUs();
+        std::printf("VR exposure meter: the middle is %+.2f stops from the whole eye, exposure %+.2f stops\n",
+                    (middle_log - full_log) / 0.6931472, stops);
+    }
+}
+float MeterRatio() {
+    // stale (no copy for a second: menus, another camera): the game's own
+    return MeterWanted() && NowUs() - meter_us.load() < 1000000 ? meter_ratio.load() : 1.0f;
+}
+
 void FilterExposure(float* value) {
     // value: the exposure the picture is scaled by (bigger: brighter, so a + bias brightens) and its reciprocal term, their product the game's key
     if (!Active() || !settings.exposure_filter || !(value[0] > 0.0f) || !(value[1] > 0.0f)) {
         return;
     }
     const float key = value[0] * value[1];
+    // meter_middle: the game's value scaled by the full eye's mean luminance over the middle's (both geometric, from
+    // the game's own quarter-size copy of the scene, MeterCopy in vk_rasterizer.cpp); the product stays the game's.
+    value[0] *= MeterRatio();
     static float held = 0.0f; // the log luminance used
     static bool started = false;
     static auto last = std::chrono::steady_clock::now();
@@ -2823,8 +3021,12 @@ void FilterExposure(float* value) {
         settle_left -= dt;
     }
     // looking down at the dash or up at the sky: keep the road's exposure
-    if (settling || std::fabs(HeadPitch()) < settings.exposure_hold) {
-        const float time = settling ? std::min(settings.exposure_time, 0.5f) : settings.exposure_time;
+    // exposure_smooth = 0 (the default since the middle is metered): the game's own speed, no hold, no cap
+    const bool smooth = settings.exposure_smooth;
+    if (settling || !smooth || std::fabs(HeadPitch()) < settings.exposure_hold) {
+        const float time = !smooth ? 0.0f
+                         : settling ? std::min(settings.exposure_time, 0.5f)
+                         : measured < held ? settings.exposure_down : settings.exposure_time;
         const float a = time > 0.0f ? 1.0f - std::exp(-dt / time) : 1.0f;
         float next = held + a * (measured - held);
         // exposure_rate: in the car after that, brightening is capped at exposure_rate stops a minute (more in a race
@@ -2836,7 +3038,11 @@ void FilterExposure(float* value) {
         // Replayed on a 31-minute log: >1 stop brighter than the game 18 s (176 s capped both ways), >1 stop darker
         // 158 s (170 s; the shade it does not follow).
         static float recent = 0.0f;
-        if (settings.exposure_rate > 0.0f && since != 0 && !settling) {
+        // exposure_gate: how long the game has wanted it half a stop (0.35 in log luminance) or more brighter
+        static float brighter_for = 0.0f;
+        brighter_for = measured > held + 0.35f ? brighter_for + dt : 0.0f;
+        const bool gate_open = settings.exposure_gate > 0.0f && brighter_for >= settings.exposure_gate;
+        if (smooth && settings.exposure_rate > 0.0f && since != 0 && !settling && !gate_open) {
             float hours = 0.0f, compression = 1.0f;
             if (!runtime_scene_debug_time(&hours, &compression) || !std::isfinite(compression)) {
                 compression = 1.0f;
@@ -2858,7 +3064,18 @@ void FilterExposure(float* value) {
 }
 
 bool ExposureLog() {
-    return Active() && settings.exposure_log;
+    // Flat play too (VR off: vr.ini is read here, once), to compare the game's exposure on the monitor with the headset's.
+    static const bool flat = [] {
+        if (Wanted()) {
+            return false;
+        }
+        ReadSettings();
+        if (settings.exposure_log) {
+            std::printf("VR exposure log: on in flat play (vr.ini exposure_log)\n");
+        }
+        return settings.exposure_log;
+    }();
+    return Active() ? settings.exposure_log : flat;
 }
 
 bool JitterLog() {
@@ -2919,7 +3136,7 @@ uint64_t DumpHide(int step) {
     if (!settings.dump_each) {
         return 0;
     }
-    return step >= 1 && step <= 16 ? settings.hidden[step - 1] : 0;
+    return step >= 1 && step <= 32 ? settings.hidden[step - 1] : 0;
 }
 
 void SetSoloHide(uint64_t hash) {
@@ -3042,9 +3259,9 @@ void TakeScene(VkCommandBuffer cmd, VkImage display, VkFormat format, uint32_t w
     VKF.vkCmdClearColorImage(cmd, display, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &clear, 1, &range);
     Barrier(cmd, display, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
             VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT);
-    // the frame's scene depth, for the other eye (reproject)
+    // the frame's scene depth, for the other eye (reproject); not when both eyes are drawn (true stereo reads none)
     gpu.depth_ok[index] = false;
-    if (depth && reproject_mode.load() != 0 && depth_width == width && depth_height == height &&
+    if (depth && reproject_mode.load() != 0 && !gpu.right_ok[index] && depth_width == width && depth_height == height &&
         (depth_format == VK_FORMAT_D32_SFLOAT_S8_UINT || depth_format == VK_FORMAT_D32_SFLOAT) &&
         MakeDepth(gpu.depths[index], width, height, depth_format)) {
         // `depth` is in TRANSFER_SRC_OPTIMAL and stays so
@@ -3393,7 +3610,7 @@ VkImageView SmaaPicture(VkCommandBuffer cmd, VkImageView scene_view, bool encode
     if (!SmaaOn() || !SmaaTables(cmd)) {
         return VK_NULL_HANDLE;
     }
-    constexpr VkImageUsageFlags usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    constexpr VkImageUsageFlags usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
     GpuImage& out = gpu.smaa_out[eye];
     if (!MakeImage(gpu.smaa_edges, width, height, usage) || !MakeImage(gpu.smaa_weights, width, height, usage) ||
         !MakeImage(out, width, height, usage, VK_FORMAT_R8G8B8A8_UNORM, true)) {
@@ -3456,7 +3673,7 @@ VkImageView SmaaPicture(VkCommandBuffer cmd, VkImageView scene_view, bool encode
 }
 
 bool ResampledPicture(VkCommandBuffer cmd, VkImageView scene_view, GpuImage& out, bool encode, uint32_t width,
-                      uint32_t height, int eye, XrFovf& fov) {
+                      uint32_t height, int eye, XrFovf& fov, const GpuImage* direct = nullptr) {
     if (!settings.resample || resample_key_off.load() || !gpu.resample_pipeline || !settings.runtime_fov ||
         !runtime_eye_known.load() || !st.recommended_width || !st.recommended_height) {
         return false;
@@ -3484,8 +3701,12 @@ bool ResampledPicture(VkCommandBuffer cmd, VkImageView scene_view, GpuImage& out
     const float shown_w = float(width) * (r - l) / (2.0f * sx), shown_h = float(height) * (u - d) / (2.0f * sy);
     float scale_x = shown_w / float(w), scale_y = shown_h / float(h);
     float offset_x = (l + sx) / (2.0f * sx) * float(width), offset_y = (sy - u) / (2.0f * sy) * float(height);
-    // drawn at the runtime's pixels per degree (the Auto headset picture): its own pixels as they are, at their angles
-    const bool whole = std::fabs(scale_x - 1.0f) < 0.01f && std::fabs(scale_y - 1.0f) < 0.01f;
+    // drawn at the runtime's pixels per degree (the Auto headset picture): its own pixels as they are, at their angles.
+    // Supersampled (more pixels than the runtime's) the same, unless vr.ini resample_kernel asks for our filter: the
+    // runtime takes the big picture to the headset in one step, as with other games
+    const bool supersampled = scale_x > 1.01f && scale_y > 1.01f && ResampleKernel() == 0;
+    const bool whole = supersampled || (std::fabs(scale_x - 1.0f) < 0.01f && std::fabs(scale_y - 1.0f) < 0.01f);
+    const float scale_x_drawn = scale_x, scale_y_drawn = scale_y;
     if (whole) {
         const int32_t x0 = std::clamp(int32_t(std::lround(offset_x)), 0, int32_t(width) - 64);
         const int32_t y0 = std::clamp(int32_t(std::lround(offset_y)), 0, int32_t(height) - 64);
@@ -3498,13 +3719,18 @@ bool ResampledPicture(VkCommandBuffer cmd, VkImageView scene_view, GpuImage& out
         scale_x = scale_y = 1.0f;
         offset_x = float(x0), offset_y = float(y0);
     }
-    if (!MakeImage(out, w, h, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT)) {
+    if (!MakeImage(out, w, h, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
         return false;
     }
-    static uint32_t logged[4]{};
-    if (logged[0] != w || logged[1] != h || logged[2] != width || logged[3] != height) {
-        logged[0] = w, logged[1] = h, logged[2] = width, logged[3] = height;
-        if (whole) {
+    static uint32_t logged[5]{};
+    if (logged[0] != w || logged[1] != h || logged[2] != width || logged[3] != height || logged[4] != uint32_t(whole)) {
+        logged[0] = w, logged[1] = h, logged[2] = width, logged[3] = height, logged[4] = uint32_t(whole);
+        if (supersampled) {
+            std::printf("VR: each eye goes to the runtime at %ux%u, the drawn pixels of its angles as they are (the "
+                        "drawn %ux%u, supersampled %.2fx across, %.2fx down: the runtime brings it to the headset; "
+                        "resample, the / key; Shift and / our filters)\n",
+                        w, h, width, height, scale_x_drawn, scale_y_drawn);
+        } else if (whole) {
             std::printf("VR: each eye goes to the runtime at %ux%u, pixel for pixel (the drawn %ux%u has the runtime's "
                         "own pixels per degree; resample, the / key)\n",
                         w, h, width, height);
@@ -3515,6 +3741,27 @@ bool ResampledPicture(VkCommandBuffer cmd, VkImageView scene_view, GpuImage& out
                         shown_w / float(w), shown_h / float(h));
         }
         std::fflush(stdout);
+    }
+    // Pixel for pixel from an RGBA8 picture (the SMAA result, alpha 1, SHADER_READ_ONLY_OPTIMAL, left so):
+    // its bytes are the picture already, so the part shown is copied, no shader pass (vr.ini eye_copy = 0: the shader)
+    if (whole && direct && direct->image && settings.eye_copy && direct->width == width && direct->height == height &&
+        (direct->format == VK_FORMAT_R8G8B8A8_UNORM || direct->format == VK_FORMAT_R8G8B8A8_SRGB)) {
+        Barrier(cmd, direct->image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+        Barrier(cmd, out.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_TRANSFER_READ_BIT,
+                VK_ACCESS_TRANSFER_WRITE_BIT);
+        VkImageCopy region{};
+        region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        region.srcOffset = {int32_t(std::lround(offset_x)), int32_t(std::lround(offset_y)), 0};
+        region.extent = {w, h, 1};
+        VKF.vkCmdCopyImage(cmd, direct->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, out.image,
+                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+        Barrier(cmd, out.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+        Barrier(cmd, direct->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_READ_BIT);
+        return true;
     }
     Barrier(cmd, out.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_TRANSFER_READ_BIT,
             VK_ACCESS_SHADER_WRITE_BIT);
@@ -3535,6 +3782,8 @@ bool ResampledPicture(VkCommandBuffer cmd, VkImageView scene_view, GpuImage& out
     push.offset[0] = offset_x, push.offset[1] = offset_y;
     push.encode = encode ? 1.0f : 0.0f;
     push.power = 1.0f, push.contrast = 1.0f, push.brightness = 0.0f;
+    const int kernel = std::clamp(ResampleKernel(), 1, kKernels - 1); // 0 never resamples (whole above)
+    push.lobes = kKernelLobes[kernel], push.widen = kKernelWiden[kernel];
     VKF.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, gpu.resample_pipeline);
     VKF.vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, gpu.resample_layout, 0, 2, writes);
     VKF.vkCmdPushConstants(cmd, gpu.resample_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof push, &push);
@@ -3675,6 +3924,7 @@ VkImageView NoteFrame(VkCommandBuffer cmd, VkImage frame, VkImageView display_vi
                 // multiview: the left eye's scene (layer 0) and the right eye's (layer 1), both drawn this frame
                 VkImageView left_view = scene_view;
                 VkImageView right_view = SampleView(gpu.scenes_right[scene_index], display_format);
+                bool smaa_done = false; // the eyes' views are the SMAA results (gpu.smaa_out)
                 if (right_view && SmaaOn()) {
                     // SMAA on each eye's scene first (the HUD is apart): the eyes are then made from its result
                     const VkImageView left_smaa =
@@ -3684,14 +3934,15 @@ VkImageView NoteFrame(VkCommandBuffer cmd, VkImage frame, VkImageView display_vi
                                   : VK_NULL_HANDLE;
                     if (left_smaa && right_smaa) {
                         left_view = left_smaa, right_view = right_smaa;
+                        smaa_done = true;
                     }
                 }
                 entry->resampled =
                     right_view &&
                     ResampledPicture(cmd, left_view, entry->other, encode, display_width, display_height, 0,
-                                     entry->fov[0]) &&
+                                     entry->fov[0], smaa_done ? &gpu.smaa_out[0] : nullptr) &&
                     ResampledPicture(cmd, right_view, entry->right, encode, display_width, display_height, 1,
-                                     entry->fov[1]);
+                                     entry->fov[1], smaa_done ? &gpu.smaa_out[1] : nullptr);
                 entry->both = right_view && (entry->resampled ||
                                              (ScenePicture(cmd, left_view, entry->other, encode, display_width,
                                                            display_height) &&
@@ -4121,10 +4372,20 @@ void AfterSubmit() {
             st.cockpit_shown = cockpit;
             cockpit_since_us = cockpit ? NowUs() : 0;
             // Getting into the car (a race starts, a restart, another car): the player sits as they drive now, so the
-            // head is recentred there, unless the cockpit view was left only for a moment.
-            if (cockpit && settings.auto_recentre && (!st.cockpit_left_us || NowUs() - st.cockpit_left_us > 3000000)) {
+            // head is recentred there, once: the first time after the start (the headset may have been on the desk
+            // when the game started). Later races, restarts and cars keep the centre, as the key or this set it: the
+            // head is rarely straight ahead when a race starts, and a few degrees off turns the wheel against the
+            // real one.
+            // auto_recentre = 2: every time (as in vr10), unless the cockpit view was left only for a moment.
+            const bool every = settings.auto_recentre == 2 &&
+                               (!st.cockpit_left_us || NowUs() - st.cockpit_left_us > 3000000);
+            const bool first = settings.auto_recentre == 1 && !st.manual_centre && !st.auto_centred;
+            if (cockpit && (every || first)) {
                 std::scoped_lock lock{head_mutex};
                 st.have_centre = false;
+                st.auto_centred = true;
+                std::printf("VR: getting into the car%s: recentring%s\n", first ? " the first time" : "",
+                            first ? " (later only by the key)" : "");
             }
             if (!cockpit) {
                 st.cockpit_left_us = NowUs();
@@ -4152,6 +4413,26 @@ void AfterSubmit() {
                 pose = st.frame_pose; // the head this frame was drawn for
             } else if (!HeadAt(NowUs() - (long long)(settings.latency_ms * 1000.0f), pose)) {
                 pose = head_now;
+            }
+            if (settings.pose_log) {
+                // the head's speed between stated frames; a frame without its camera; a fast turn once a second
+                static XrQuaternionf last{};
+                static long long last_us = 0, fast_us = 0;
+                const long long now = NowUs();
+                const XrQuaternionf q = head_now.orientation;
+                if (last_us && now > last_us) {
+                    pose_log_speed.store(AngleDeg(last, q) / (float(now - last_us) / 1e6f));
+                }
+                last = q, last_us = now;
+                const XrVector3f fwd = Rotate(ToQuat(q), {0.0f, 0.0f, -1.0f});
+                pose_log_pitch.store(std::asin(std::clamp(fwd.y, -1.0f, 1.0f)) * 180.0f / Pi);
+                if (!st.frame_tagged) {
+                    PoseLog("a frame without its camera: the head of %.0f ms ago stated", double(settings.latency_ms));
+                } else if (pose_log_speed.load() > 100.0f && now - fast_us > 1000000) {
+                    fast_us = now;
+                    PoseLog("the head turns fast; this frame stated %.1f degrees from the head now",
+                            AngleDeg(pose.orientation, q));
+                }
             }
         } else {
             // a still screen straight ahead of the recentred head

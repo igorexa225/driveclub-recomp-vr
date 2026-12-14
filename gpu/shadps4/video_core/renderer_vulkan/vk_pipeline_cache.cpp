@@ -34,8 +34,6 @@
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_shader_util.h"
 
-extern "C" const char* runtime_file_mods_dir(int i);
-
 namespace Vulkan {
 
 using Shader::HwStage;
@@ -265,6 +263,7 @@ const Shader::RuntimeInfo& PipelineCache::BuildRuntimeInfo(PipelineSelection& se
         info.sw.vs.tess_emulated_primitive =
             regs.primitive_type == AmdGpu::PrimitiveType::RectList ||
             regs.primitive_type == AmdGpu::PrimitiveType::QuadList;
+        info.sw.vs.rect_replay = RectReplay(sel);
         break;
     case SwStage::TessellationControl: {
         info.sw.tcs.num_input_control_points = regs.ls_hs_config.hs_input_control_points;
@@ -337,15 +336,26 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
             instance_.IsAmdShaderExplicitVertexParameterSupported(),
         .supports_fragment_shader_barycentric = instance_.IsFragmentShaderBarycentricSupported(),
         .supports_shader_subgroup_clock = instance_.IsShaderSubgroupClockSupported(),
-        .needs_manual_interpolation = instance.IsFragmentShaderBarycentricSupported() &&
-                                      instance.GetDriverID() == vk::DriverId::eNvidiaProprietary,
-        // bbport: older NVIDIA (Pascal) has no barycentrics; BB_INTERP_INT_FIX=0/1 overrides.
+        // Use hardware fixed-function interpolation + integer-interpolation fix on NVIDIA instead
+        // of software PerVertexKHR interpolation (avoids ~32 ALU ops + 3x attribute registers per
+        // vec4). BB_MANUAL_INTERP=1 restores software barycentric interpolation.
+        .needs_manual_interpolation = [&] {
+            const char* env = std::getenv("BB_MANUAL_INTERP");
+            return env && env[0] == '1' && instance.IsFragmentShaderBarycentricSupported() &&
+                   instance.GetDriverID() == vk::DriverId::eNvidiaProprietary;
+        }(),
+        // bbport: BB_INTERP_INT_FIX=0/1 overrides.
         .needs_integer_interpolation_fix = [&] {
             if (const char* env = std::getenv("BB_INTERP_INT_FIX")) {
                 return env[0] == '1';
             }
-            return !instance.IsFragmentShaderBarycentricSupported() &&
-                   instance.GetDriverID() == vk::DriverId::eNvidiaProprietary;
+            const char* manual = std::getenv("BB_MANUAL_INTERP");
+            const bool manual_on = manual && manual[0] == '1' &&
+                                   instance.IsFragmentShaderBarycentricSupported();
+            // MoltenVK takes the no-barycentrics path too (vk_instance.h): the same fix keeps
+            // interpolated integers exact there.
+            return !manual_on && (instance.GetDriverID() == vk::DriverId::eNvidiaProprietary ||
+                                  instance.GetDriverID() == vk::DriverId::eMoltenvk);
         }(),
         // The game shares workgroup memory between the 64 lanes of a wave without barriers, which holds on
         // the console because they run in lockstep. A host compiler is free to reorder those loads and stores
@@ -438,6 +448,18 @@ const GraphicsPipeline* PipelineCache::TryPreparedPipeline(const PreparedDraw& p
     }
     const auto it = graphics_pipelines.find(prepared.key);
     return it != graphics_pipelines.end() ? it->second.get() : nullptr;
+}
+
+bool PipelineCache::RectReplay(const PipelineSelection& selection) const {
+    // bbport: on MoltenVK the tessellation emulation of rect lists runs a compute pre-pass that ends the open
+    // render pass. BB_RECT_REPLAY=0/1 overrides; indirect and indexed draws keep the tessellation path.
+    static const bool wanted = [this] {
+        const char* env = std::getenv("BB_RECT_REPLAY");
+        if (env && *env) return *env != '0';
+        return instance.GetDriverID() == vk::DriverId::eMoltenvk;
+    }();
+    return wanted && selection.regs->primitive_type == AmdGpu::PrimitiveType::RectList &&
+           !selection.draw_indirect_params.is_indirect && !selection.no_rect_replay;
 }
 
 const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectParams params,
@@ -537,6 +559,7 @@ bool PipelineCache::RefreshGraphicsKey(PipelineSelection& sel) {
     key.clip_space = regs.clipper_control.clip_space;
     key.provoking_vtx_last = regs.polygon_control.provoking_vtx_last;
     key.prim_type = regs.primitive_type;
+    key.rect_replay = RectReplay(sel) ? 1 : 0;
     key.polygon_mode = regs.polygon_control.PolyMode();
     key.patch_control_points =
         regs.stage_enable.hs_en ? regs.ls_hs_config.hs_input_control_points : 0;
@@ -1075,9 +1098,7 @@ std::string PipelineCache::GetShaderName(Shader::HwStage stage, u64 hash,
 
 void PipelineCache::DumpShader(std::span<const u32> code, u64 hash, Shader::HwStage stage,
                                size_t perm_idx, std::string_view ext) {
-    // DC_DUMP_SHADERS=1 writes every shader the game compiles (also in release builds) for modders: see docs/modding
-    static const bool modder_dump = std::getenv("DC_DUMP_SHADERS") != nullptr;
-    if (!EmulatorSettings.IsDumpShaders() && !modder_dump) {
+    if (!EmulatorSettings.IsDumpShaders()) {
         return;
     }
 
@@ -1097,31 +1118,15 @@ std::optional<std::vector<u32>> PipelineCache::GetShaderPatch(u64 hash, Shader::
 
     using namespace Common::FS;
     const auto patch_dir = GetUserPath(PathType::ShaderDir) / "patch";
-    // looked up once: without a patch folder anywhere (the usual case) a shader costs no file system calls
-    static const bool any_folder = [&] {
-        if (std::filesystem::exists(patch_dir)) return true;
-        for (int i = 0; const char* mods = runtime_file_mods_dir(i); ++i) {
-            if (std::filesystem::exists(std::filesystem::path(mods) / "shaders")) return true;
-        }
-        return false;
-    }();
-    if (!any_folder) {
-        return {};
+    if (!std::filesystem::exists(patch_dir)) {
+        std::filesystem::create_directories(patch_dir);
     }
     const auto filename = fmt::format("{}.{}", GetShaderName(stage, hash, perm_idx), ext);
-    auto filepath = patch_dir / filename;
-    // a mod's shaders folder comes first
-    for (int i = 0; const char* mods = runtime_file_mods_dir(i); ++i) {
-        const auto candidate = std::filesystem::path(mods) / "shaders" / filename;
-        if (std::filesystem::exists(candidate)) {
-            filepath = candidate;
-            break;
-        }
-    }
+    const auto filepath = patch_dir / filename;
     if (!std::filesystem::exists(filepath)) {
         return {};
     }
-    const auto file = IOFile{filepath, FileAccessMode::Read};
+    const auto file = IOFile{patch_dir / filename, FileAccessMode::Read};
     std::vector<u32> code(file.GetSize() / sizeof(u32));
     file.Read(code);
     return code;

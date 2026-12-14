@@ -15,7 +15,6 @@
 #include "common/types.h"
 #include "video_core/renderer_vulkan/vk_common.h"
 #include "video_core/renderer_vulkan/vk_amd_ffx.h"
-#include "video_core/renderer_vulkan/host_passes/user_filter_pass.h"
 #include "video_core/renderer_vulkan/vk_fsr4.h"
 #include "video_core/renderer_vulkan/vk_neural_rendering.h"
 #include "video_core/texture_cache/image.h"
@@ -79,6 +78,11 @@ public:
         std::array<u32, 3> dword_offsets{};
         float tan_half_fov_y = 0.0f;
     };
+
+    /// Returns true if OnTaa will completely replace `output` (so the game's TAA dispatch can be skipped
+    /// when it produces no extra masks or buffer writes).
+    [[nodiscard]] bool WillReplaceTaa(VideoCore::ImageId color, VideoCore::ImageId depth,
+                                      VideoCore::ImageId output, bool has_dc_inputs) const;
 
     void OnTaa(VideoCore::ImageId color, VideoCore::ImageId depth, VideoCore::ImageId output,
                VideoCore::ImageId gbuffer = {}, const DcInputs* dc_inputs = nullptr);
@@ -174,21 +178,13 @@ private:
     vk::UniqueDescriptorSetLayout sharpen_desc_layout;
     vk::UniquePipelineLayout sharpen_pipeline_layout;
     vk::UniquePipeline sharpen_pipeline;
+    /// Direct R11G11B10F output variant: fuses drive_aa_copy into taa_sharpen for native DLAA.
+    vk::UniquePipeline sharpen_hdr11_pipeline;
     /// Views of the result with the swizzles the game samples it with (Redirect).
     std::array<std::pair<vk::ComponentMapping, vk::UniqueImageView>, 4> swizzled_views{};
     vk::UniqueDescriptorSetLayout copy_desc_layout;
     vk::UniquePipelineLayout copy_pipeline_layout;
     vk::UniquePipeline copy_pipeline;
-    /// For the HDR filters of mods: view-space distance (R32F) and the view ray parameters (RGBA32F, 4 by 1).
-    VideoCore::UniqueImage linear_depth_image, params_image;
-    vk::UniqueImageView linear_depth_view, params_view;
-    bool mod_buffers_valid = false; ///< written by this frame's motion pass
-    VideoCore::UniqueImage depth_copy_image;
-    vk::UniqueImageView depth_copy_view, right_depth_copy_view; // VR true stereo: a layer per eye
-    /// The HDR filters of a mod (slots 3 to 8, docs/modding/postfx.md): run on the upscaled picture before the
-    /// game's own bloom and tone mapping.
-    HostPasses::UserFilterPass hdr_filter[6];
-    bool hdr_filters_created = false;
     vk::UniqueDescriptorSetLayout dc_motion_desc_layout;
     vk::UniquePipelineLayout dc_motion_pipeline_layout;
     vk::UniquePipeline dc_motion_pipeline;

@@ -26,16 +26,13 @@
 #include "bbport_neural_settings.h"
 #include "bbport_safe_start.h"
 #include "imgui.h"
-#include "imgui_internal.h"
-#include <map>
-#include <iterator>
-#include <cctype>
 #include "bbport_scene_debug.h"
 #include "../../src/runtime_exit.h"
 #include "../../src/exit_dialog.h"
 #include "imgui_impl_vulkan.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
+#include "video_core/renderer_vulkan/vk_streamline_fg.h"
 
 // DejaVu Sans (Cyrillic), embedded (third_party/fonts, Bitstream Vera license).
 #ifdef _WIN32
@@ -46,6 +43,18 @@ asm(".section .rdata,\"dr\"\n"
     ".incbin \"" BB_FONT_PATH "\"\n"
     ".global bb_font_ttf_end\n"
     "bb_font_ttf_end:\n"
+    ".text\n");
+#elif defined(__APPLE__)
+// Mach-O: C symbols carry a leading underscore; read-only data is __TEXT,__const.
+asm(".section __TEXT,__const\n"
+    ".balign 16\n"
+    ".private_extern _bb_font_ttf\n"
+    ".globl _bb_font_ttf\n"
+    "_bb_font_ttf:\n"
+    ".incbin \"" BB_FONT_PATH "\"\n"
+    ".private_extern _bb_font_ttf_end\n"
+    ".globl _bb_font_ttf_end\n"
+    "_bb_font_ttf_end:\n"
     ".text\n");
 #else
 asm(".section .rodata\n"
@@ -60,22 +69,29 @@ asm(".section .rodata\n"
     ".previous\n");
 #endif
 extern "C" int runtime_file_translate(const char* guest, char* out, size_t size);
-extern "C" const char* runtime_file_mods_dir(int i);
 extern "C" const unsigned char bb_font_ttf[];
 extern "C" const unsigned char bb_font_ttf_end[];
 
 #ifdef _WIN32
 #define BB_EXIT_FONT_SECTION ".section .rdata,\"dr\"\n"
 #define BB_EXIT_FONT_END ".text\n"
+#elif defined(__APPLE__)
+#define BB_EXIT_FONT_SECTION ".section __TEXT,__const\n"
+#define BB_EXIT_FONT_END ".text\n"
 #else
 #define BB_EXIT_FONT_SECTION ".section .rodata\n"
 #define BB_EXIT_FONT_END ".previous\n"
 #endif
+#ifdef __APPLE__
+#define BB_SYM(name) "_" #name
+#else
+#define BB_SYM(name) #name
+#endif
 asm(BB_EXIT_FONT_SECTION
-    ".balign 16\n.global bb_exit_body\nbb_exit_body:\n.incbin \"" BB_EXIT_BODY_FONT_PATH "\"\n"
-    ".global bb_exit_body_end\nbb_exit_body_end:\n"
-    ".balign 16\n.global bb_exit_heading\nbb_exit_heading:\n.incbin \"" BB_EXIT_HEADING_FONT_PATH "\"\n"
-    ".global bb_exit_heading_end\nbb_exit_heading_end:\n" BB_EXIT_FONT_END);
+    ".balign 16\n.globl " BB_SYM(bb_exit_body) "\n" BB_SYM(bb_exit_body) ":\n.incbin \"" BB_EXIT_BODY_FONT_PATH "\"\n"
+    ".globl " BB_SYM(bb_exit_body_end) "\n" BB_SYM(bb_exit_body_end) ":\n"
+    ".balign 16\n.globl " BB_SYM(bb_exit_heading) "\n" BB_SYM(bb_exit_heading) ":\n.incbin \"" BB_EXIT_HEADING_FONT_PATH "\"\n"
+    ".globl " BB_SYM(bb_exit_heading_end) "\n" BB_SYM(bb_exit_heading_end) ":\n" BB_EXIT_FONT_END);
 extern "C" const unsigned char bb_exit_body[],bb_exit_body_end[],bb_exit_heading[],bb_exit_heading_end[];
 
 
@@ -233,6 +249,14 @@ void TextEntryBox() {
 /// and everything here has to keep working while nothing of ours is drawn.
 void PollHotkeys() {
 #ifdef _WIN32
+    // DC_HOTKEYS=0: none of the in-game keys, for players whose own bindings use them.
+    static const bool off = [] {
+        const char* v = std::getenv("DC_HOTKEYS");
+        return v && v[0] == '0';
+    }();
+    if (off) {
+        return;
+    }
     auto& s = BbSettings::Get();
     const auto edge = [](const int key, bool& down) {
         const bool now = (GetAsyncKeyState(key) & 0x8000) != 0;
@@ -670,6 +694,7 @@ void FpsCounter() {
     {
         auto& s = BbSettings::Get();
         const auto text_now = std::chrono::steady_clock::now();
+        const bool streamline = Vulkan::StreamlineFg::MaxGenerated() != 0;
         const bool expanded = SceneDebug::Enabled() && SceneDebug::expanded.load();
         static float text_frame_ms = 0, text_game_fps = 0;
         static FrameTimingStats::Lows lows;
@@ -679,7 +704,8 @@ void FpsCounter() {
             expanded != last_expanded) {
             last_text_update = text_now;
             last_expanded = expanded;
-            text_frame_ms = frame_ms_avg;
+            text_frame_ms = streamline ? frame_ms_avg / (1 + s.frame_gen_now.load())
+                                       : frame_ms_avg;
             text_game_fps = s.game_fps.load();
             if (expanded) lows = SceneDebug::frame_stats.Get(text_now);
         }
@@ -732,10 +758,19 @@ void FpsCounter() {
         if (s.frame_gen != BbSettings::FrameGenOff) {
             if (s.frame_gen_paused) {
                 ImGui::Text("Frame generation: paused  (F8 on)");
+            } else if (streamline) {
+                const int generated = s.frame_gen_now.load();
+                if (generated > 0) {
+                    ImGui::Text("Frame generation: DLSS MFG %dx  (F8 pause)", generated + 1);
+                } else {
+                    ImGui::TextUnformatted("Frame generation: DLSS MFG waiting  (F8 pause)");
+                }
             } else {
                 ImGui::Text("Frame generation: %s %dx  (F8 pause, Ctrl+F8 pacing: %s)",
                             s.frame_gen == BbSettings::FrameGenDlss ? "DLSS" : "FSR 3.1",
-                            s.frame_gen == BbSettings::FrameGenDlss ? s.frame_gen_multiplier.load() : 2,
+                            s.frame_gen == BbSettings::FrameGenDlss
+                                ? std::min(s.frame_gen_multiplier.load(), s.dlssg_max_multiplier.load())
+                                : 2,
                             s.fg_pacing_gpu ? "GPU timing" : "standard");
             }
         }
@@ -1010,131 +1045,8 @@ bool HandleEvent(const SDL_Event& event) {
     }
 }
 
-namespace {
-struct ModItemData {
-    std::string id;
-    int kind = 0;
-    float x = 0, y = 0, w = 0, h = 0, size = 20;
-    uint32_t color = 0xFFFFFFFF;
-    std::chrono::steady_clock::time_point until;
-    std::string text;
-};
-std::mutex mod_mutex; // the items of mod scripts, never held together with imgui_mutex
-std::vector<ModItemData> mod_items;
-std::atomic<bool> mod_items_active{false};
-} // namespace
-
-void ModItem(const std::string& id, int kind, float x, float y, float w, float h, float size, uint32_t color, int ttl_ms,
-             const std::string& text) {
-    std::scoped_lock lock{mod_mutex};
-    ModItemData item;
-    item.id = id;
-    item.kind = kind;
-    item.x = x;
-    item.y = y;
-    item.w = w;
-    item.h = h;
-    item.size = size;
-    item.color = color;
-    item.until = std::chrono::steady_clock::now() + std::chrono::milliseconds(ttl_ms > 0 ? ttl_ms : 1000);
-    item.text = text;
-    for (ModItemData& existing : mod_items) {
-        if (existing.id == id) {
-            existing = std::move(item);
-            return;
-        }
-    }
-    if (mod_items.size() < 256) {
-        mod_items.push_back(std::move(item));
-        mod_items_active = true;
-    }
-}
-
-void ModItemClear(const std::string& id) {
-    std::scoped_lock lock{mod_mutex};
-    std::erase_if(mod_items, [&](const ModItemData& item) { return item.id == id; });
-    mod_items_active = !mod_items.empty();
-}
-
-// The pictures of mod scripts (dcmod.ui.image): images/<name>.png in a mods folder, 8 bit RGB or RGBA, at most 2048 by
-// 2048, loaded the first time a script draws them and kept. A name that cannot be loaded draws nothing.
-static ImTextureData* ModImage(const std::string& name) {
-    static std::map<std::string, ImTextureData*> cache;
-    const auto found = cache.find(name);
-    if (found != cache.end()) {
-        return found->second;
-    }
-    ImTextureData* texture = nullptr;
-    bool valid = !name.empty() && name.size() < 64;
-    for (const char c : name) {
-        valid = valid && (std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-');
-    }
-    for (int i = 0; valid && !texture; ++i) {
-        const char* mods = runtime_file_mods_dir(i);
-        if (!mods) {
-            break;
-        }
-        std::ifstream file(std::string(mods) + "/images/" + name + ".png", std::ios::binary);
-        if (!file) {
-            continue;
-        }
-        std::vector<unsigned char> png((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-        int width = 0, height = 0;
-        std::vector<unsigned char> rgba;
-        if (!DecodePng(png, width, height, rgba)) {
-            std::printf("Mod: the picture %s is not an 8 bit RGB or RGBA PNG of at most 2048 by 2048\n", name.c_str());
-            std::fflush(stdout);
-            break;
-        }
-        texture = IM_NEW(ImTextureData)();
-        texture->Create(ImTextureFormat_RGBA32, width, height);
-        std::memcpy(texture->Pixels, rgba.data(), rgba.size());
-        texture->UseColors = true;
-        ImGui::RegisterUserTexture(texture);
-    }
-    cache[name] = texture;
-    return texture;
-}
-
-// The pixels of a PNG file (8 bit RGB or RGBA, at most 2048 by 2048) for the render side: the texture a post-processing
-// filter ships next to its shader (user_filter_pass.cpp). False when the file is missing or not such a PNG.
-bool bbgpu_load_png_file(const std::string& path, int& width, int& height, std::vector<unsigned char>& rgba) {
-    std::ifstream file(path, std::ios::binary);
-    if (!file) {
-        return false;
-    }
-    const std::vector<unsigned char> png((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-    return DecodePng(png, width, height, rgba);
-}
-
-// Present thread, inside Render (the ImGui frame is open): draws what mod scripts asked for and drops what has run out.
-static void DrawModItems(ImVec2 display) {
-    std::vector<ModItemData> items;
-    {
-        std::scoped_lock lock{mod_mutex};
-        const auto now = std::chrono::steady_clock::now();
-        std::erase_if(mod_items, [&](const ModItemData& item) { return item.until < now; });
-        items = mod_items;
-        mod_items_active = !mod_items.empty();
-    }
-    ImDrawList* draw = ImGui::GetBackgroundDrawList();
-    for (const ModItemData& item : items) {
-        const ImVec2 at(item.x * display.x, item.y * display.y);
-        if (item.kind == 1) {
-            draw->AddRectFilled(at, ImVec2(at.x + item.w * display.x, at.y + item.h * display.y), item.color);
-        } else if (item.kind == 2) {
-            if (ImTextureData* texture = ModImage(item.text)) {
-                draw->AddImage(texture->GetTexRef(), at, ImVec2(at.x + item.w * display.x, at.y + item.h * display.y),
-                               ImVec2(0, 0), ImVec2(1, 1), item.color);
-            }
-        } else {
-            draw->AddText(ImGui::GetFont(), item.size > 4.0f ? item.size : 20.0f, at, item.color, item.text.c_str());
-        }
-    }
-}
-
 bool Visible() {
-    return initialized && (mod_items_active.load() || runtime_exit_captures() || menu_open || text_entry_active || note_active || trophy_active || BbSettings::Get().show_fps ||
+    return initialized && (runtime_exit_captures() || menu_open || text_entry_active || note_active || trophy_active || BbSettings::Get().show_fps ||
                            BbSettings::Get().show_pedals || picture_row >= 0);
 }
 
@@ -1249,7 +1161,6 @@ void Render(vk::CommandBuffer cmdbuf, vk::ImageView view, vk::Extent2D extent) {
     if (BbSettings::Get().show_pedals && !menu_open) {
         PedalPanel(pedal_kind, pedal_throttle, pedal_brake, pedal_clutch);
     }
-    DrawModItems(io.DisplaySize);
     if (picture_row >= 0 && !menu_open) {
         PicturePanel();
     }

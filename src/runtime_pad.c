@@ -98,53 +98,9 @@ static void touch_click(PadData *d, int right) {
  * with a clutch axis, 2 for a wheel without one, 1 for a gamepad's triggers (R2 throttle, L2 brake), 0 before the
  * game has read a pad. */
 static PadData pad_last_read;   /* the last read of any port, under lock */
-#ifdef _WIN32
 #include "runtime_haptics.inc"   /* DualSense haptics from the car data, over the controller's USB sound card */
 #include "runtime_telemetry.inc"   /* the player's car every frame: telemetry out and adaptive triggers (off unless asked for) */
-#else
-/* Both need Windows (WASAPI, Winsock, the game's car data patched in place): off on other systems. */
-static volatile int hap_active;
-static volatile uint8_t hap_rumble_large, hap_rumble_small;
-static bool tele_wanted(void) { return false; }
-static void tele_install(void) {}
-#endif
 static bool pad_was_read;
-/* The values of the car the player drives, for mod scripts (dcmod/state/car, runtime_modapi.c): speed in m/s, engine speed,
- * highest engine speed, rev limiter, gear, throttle, brake, steering, then per wheel (right front, left front, right
- * rear, left rear) load, lateral force, longitudinal force, slip ratio and slip angle, then the car's place in the world (x, y, z
- * of the middle of the four wheels, metres) and its heading (radians, atan2(x, z) of the way it points). 0 when no car is driven. */
-int runtime_mod_car_state(double *v, int max) {
-#ifdef _WIN32
-    if (max < 32 || !tele_car.us || now_us() - tele_car.us > 500000) return 0;
-    const uint8_t *state = (const uint8_t *)tele_car.state;
-    PadData p;
-    pthread_mutex_lock(&lock);
-    p = pad_last_read;
-    pthread_mutex_unlock(&lock);
-    v[0] = tele_car.speed; v[1] = tele_engine.rpm; v[2] = tele_engine.max_rpm; v[3] = tele_engine.limiter; v[4] = tele_engine.gear;
-    v[5] = p.r2 / 255.0; v[6] = p.l2 / 255.0; v[7] = ((int)p.left_x - 128) / 127.0;
-    const float *load = (const float *)(state + 0xa50), *lat = (const float *)(state + 0xa60), *lon = (const float *)(state + 0xa70),
-                *ratio = (const float *)(state + 0xb30), *angle = (const float *)(state + 0xb50);
-    for (int i = 0; i < 4; ++i) {
-        v[8 + 5 * i] = load[i]; v[9 + 5 * i] = lat[i]; v[10 + 5 * i] = lon[i]; v[11 + 5 * i] = ratio[i]; v[12 + 5 * i] = angle[i];
-    }
-    /* the four wheel contact points in the world (right front, left front, right rear, left rear): x, y, z each, 0x40 apart */
-    float wheel[4][3];
-    for (int i = 0; i < 4; ++i) memcpy(wheel[i], state + 0x180 + 0x40 * i, 12);
-    v[28] = (wheel[0][0] + wheel[1][0] + wheel[2][0] + wheel[3][0]) / 4.0;
-    v[29] = (wheel[0][1] + wheel[1][1] + wheel[2][1] + wheel[3][1]) / 4.0;
-    v[30] = (wheel[0][2] + wheel[1][2] + wheel[2][2] + wheel[3][2]) / 4.0;
-    {   /* the way the car points: from the middle of the rear axle to the middle of the front axle, seen from above */
-        const double fx = (wheel[0][0] + wheel[1][0]) / 2.0 - (wheel[2][0] + wheel[3][0]) / 2.0;
-        const double fz = (wheel[0][2] + wheel[1][2]) / 2.0 - (wheel[2][2] + wheel[3][2]) / 2.0;
-        v[31] = atan2(fx, fz);
-    }
-    return 32;
-#else
-    (void)v; (void)max;
-    return 0;
-#endif
-}
 int runtime_pad_pedals(float *throttle, float *brake, float *clutch) {
     pthread_mutex_lock(&lock);
     WheelExtension w; memcpy(&w,wheel_last_read.extension,sizeof w);
@@ -444,6 +400,10 @@ static void sample_buttons(PadData *d) {
     const int f7=k && k[SDL_SCANCODE_F7];
     if (f7 && !f7_prev) mouse_on=!mouse_on;
     f7_prev=f7;
+    /* DC_MOUSE_STEERING=0: the mouse never acts as a stick (and is not captured). */
+    static int mouse_off=-1;
+    if (mouse_off<0) { const char *v=getenv("DC_MOUSE_STEERING"); mouse_off=v && v[0]=='0'; }
+    if (mouse_off) mouse_on=false;
     bbgpu_mouse_stick_capture(mouse_target && mouse_on);
     if (mouse_target) {
         SDL_Window *w=mouse_on && !bbgpu_overlay_captures_input() ? SDL_GetKeyboardFocus() : NULL;
@@ -1271,7 +1231,10 @@ static ABI int32_t pad_vibration(int32_t handle, const uint8_t *param) {
     pthread_mutex_lock(&lock);
     SDL_Gamepad *g=current_gamepad();
     const bool hap=hap_active && g==gamepad;   /* the haptics stream plays the rumble: the motors stay off, or SDL mutes the haptics */
-    if (g && !SDL_RumbleGamepad(g,hap ? 0 : (uint16_t)(param[1]*257u),hap ? 0 : (uint16_t)(param[0]*257u),0xFFFFFFFFu)) {
+    /* DC_VIBRATION=0: the player switched vibration off; the game's own setting is not always kept between starts. */
+    static int muted=-1;
+    if (muted<0) { const char *v=getenv("DC_VIBRATION"); muted=v && v[0]=='0'; }
+    if (g && !SDL_RumbleGamepad(g,hap || muted ? 0 : (uint16_t)(param[1]*257u),hap || muted ? 0 : (uint16_t)(param[0]*257u),0xFFFFFFFFu)) {
         static int warned; if (!warned++) printf("Runtime: rumble not available on this pad: %s\n",SDL_GetError());
     }
     pthread_mutex_unlock(&lock);

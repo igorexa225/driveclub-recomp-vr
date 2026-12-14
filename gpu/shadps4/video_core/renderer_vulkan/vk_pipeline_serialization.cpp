@@ -24,16 +24,25 @@ static u32 ShaderBinaryVersion() {
         const char* lds = std::getenv("BB_LDS_BOUNDS");
         const char* wide = std::getenv("BB_WIDE_LOADS");
         const char* motion_log = std::getenv("BB_MOTION_SELECT_LOG");
+        const char* no_fma = std::getenv("BB_SPIRV_NO_FMA");
+        const char* manual_interp = std::getenv("BB_MANUAL_INTERP");
         // 82: four-phase convex repeat sampling without the coarsest-mip mean/gain.
         // 83: vehicle motion vectors for DLSS (the motion shaders changed).
-        return (83u << 16) +
+        // 84: Fragment/Compute FFMA contraction, HW interpolation on NVIDIA, LegacyMul fast-path.
+        // 86: per-eye motion and zero parallax at infinity, separate from earlier VR caches.
+        return (86u << 16) +
+               (std::getenv("BB_VR_SHIFT_INFINITE") ? 128u : 0u) +
                (BbSettings::Get().startup_texture_repetition ? 1024u : 0u) +
                (nan && std::atoi(nan) != 0 ? 1u : 0u) +
                (undef && std::atoi(undef) != 0 ? 2u : 0u) +
                (motion_log && motion_log[0] == '1' ? 4u : 0u) +
                (lds && lds[0] == '0' ? 8u : 0u) +
                (std::getenv("DR_NO_WAVE_FIX") ? 16u : 0u) +
-               (!wide || !wide[0] || wide[0] == '1' ? 512u : 0u);
+               (no_fma && no_fma[0] == '1' ? 32u : 0u) +
+               (manual_interp && manual_interp[0] == '1' ? 64u : 0u) +
+               (!wide || !wide[0] || wide[0] == '1' ? 512u : 0u) +
+               // BB_CONTRACTION: which stages keep NoContraction (all of them adds nothing).
+               (static_cast<u32>(Shader::Contraction()) << 11);
     }();
     return version;
 }
@@ -300,12 +309,6 @@ bool PipelineCache::LoadPipelineStage(Serialization::Archive& ar, size_t stage) 
         return false;
     }
 
-    // a modder's replacement SPIR-V (mods/shaders/<name>.spv) wins over the cached one
-    const auto patched = EmulatorSettings.IsPatchShaders()
-                             ? GetShaderPatch(program->info.pgm_hash, program->info.hw_stage, 0, "spv")
-                             : std::nullopt;
-    const std::vector<u32>& use_spv = patched ? *patched : spv;
-
     const u64 cache_hash = program->info.sw_stage == Shader::SwStage::Compute
                                ? compute_key.value
                                : sel.graphics_key.stage_hashes[stage];
@@ -313,7 +316,7 @@ bool PipelineCache::LoadPipelineStage(Serialization::Archive& ar, size_t stage) 
 
     auto [it_pgm, new_program] = program_cache.try_emplace(program->info.pgm_hash);
     if (new_program) {
-        module = CompileSPV(use_spv, instance.GetDevice());
+        module = CompileSPV(spv, instance.GetDevice());
         it_pgm.value() = std::move(program);
     } else {
         const auto it = std::ranges::find(it_pgm.value()->modules, cache_hash,
@@ -327,7 +330,7 @@ bool PipelineCache::LoadPipelineStage(Serialization::Archive& ar, size_t stage) 
             }
             return true;
         }
-        module = CompileSPV(use_spv, instance.GetDevice());
+        module = CompileSPV(spv, instance.GetDevice());
     }
     sel.runtime_infos[stage] = spec.runtime_info;
     spec.info = &it_pgm.value()->info;

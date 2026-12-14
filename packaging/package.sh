@@ -24,18 +24,6 @@ clang -O2 -o out/FfbTest.exe tools/ffb_test.c -static $sdl_static -mconsole
 rm -rf "$OUT"
 mkdir -p "$OUT/runtime/patches"
 cp out/launcher/DriveClub.exe out/WheelSetup.exe out/FfbTest.exe "$OUT/"
-bash tools/modkit/build.sh >/dev/null && cp out/dcmod.exe "$OUT/"   # the mod kit; the launcher runs it to apply mods that have patches
-# The mod kit documents, schema, examples and the Blender add-on (a few hundred KB) go in a folder next to dcmod.exe.
-mkdir -p "$OUT/modkit/docs/modding" "$OUT/modkit/examples" "$OUT/modkit/blender"
-cp -r docs/modding/. "$OUT/modkit/docs/modding/"
-cp docs/MODDING.md "$OUT/modkit/docs/"
-cp tools/modkit/mod.schema.json "$OUT/modkit/"
-cp -r tools/modkit/examples/. "$OUT/modkit/examples/"
-# The graphics filter examples (post-processing shaders) stay in the source tree: the download must not change how the game looks.
-for example in "$OUT/modkit/examples"/*/; do
-  if [ -d "${example}files/postfx" ]; then rm -rf "$example"; fi
-done
-cp tools/blender/driveclub_modkit.py "$OUT/modkit/blender/"
 # The WPF launcher: its bootstrapper replaces DriveClub.exe; the Win32 launcher stays as DriveClub.Native.exe for
 # Wine and for PCs without the .NET 8 desktop runtime. Needs the .NET 8 SDK (dotnet) on PATH.
 WPF_OUT="${WPF_DIR:-out/wpf}"   # a folder built earlier with launcher/build-wpf.ps1, or built here
@@ -101,7 +89,7 @@ if [ ! -f "$OUT/runtime/SDL3.dll" ] || [ "$(find "$OUT/runtime" -name '*.dll' | 
   exit 1
 fi
 # DLSS frame generation: the bridge built from gpu/dlss_bridge and NVIDIA's DLSS libraries.
-cp packaging/dlss_bin/driveclub_dlss.dll packaging/dlss_bin/nvngx_dlss.dll "$OUT/runtime/"
+cp packaging/dlss_bin/{driveclub_dlss,nvngx_dlss,nvngx_dlssg}.dll "$OUT/runtime/"
 mkdir -p "$OUT/licenses"
 cp packaging/dlss/NVIDIA-DLSS-LICENSE.txt packaging/dlss/dlss_bridge-LICENSE.txt "$OUT/licenses/"
 # DLSS neural rendering: only the bridge (MIT, gpu/nr_bridge). NVIDIA's nvngx_dlssnr.dll is not shipped: the player supplies it
